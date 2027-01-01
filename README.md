@@ -212,3 +212,7 @@ The first three run offline. The GPU check is separate: see [how to run it](docs
 ## 🤝 Spark and FTLC
 
 [FTLC](https://github.com/rysana-os/ftlc) is a separate and much broader compiler. Its experimental [CUDA build](https://github.com/rysana-os/ftlc/blob/master/docs/cuda.md), as of version 0.6.0, compiles CUDA C++ and leaves the last step, turning it into machine code, to the NVIDIA driver. Spark does only that last step, and only for simple float math. The two don't work together today, and neither needs the other.
+
+## 📄 License
+
+Spark is available under the [Apache License 2.0](LICENSE).
