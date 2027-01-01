@@ -9,6 +9,24 @@ patches registers, addresses and instruction waits. With the included packs,
 compilation requires only Make and a C++17 compiler. You can build kernels
 without a GPU or the CUDA toolkit.
 
+## Use cases
+
+Spark is most useful when an application learns the formula at runtime.
+For example, the [normalization kernel](benchmarks/inputs/normalize.ir)
+computes `clamp((x − mean) × scale + bias, 0, 6)` in one pass. Each thread
+keeps intermediate values in registers, avoiding separate GPU launches and
+temporary arrays for each operation.
+
+| Application | Example |
+| --- | --- |
+| Databases and dataframes | Fuse arithmetic on several columns into one computed column |
+| Scientific and financial computing | Evaluate a user-defined formula for each sample or scenario |
+| Sensors and imaging | Apply per-sensor calibration or adjust pixel contrast and brightness |
+| Machine learning and LLM inference | Apply bias, scaling and clamping to the output of a matrix multiplication |
+
+The host application supplies Spark IR and launches the kernel. Operations
+such as computing a mean or multiplying matrices run separately.
+
 ## Quick start
 
 From the repository root, compile the [vector addition example](benchmarks/inputs/add.ir) for an A100.
@@ -62,6 +80,20 @@ IR, kernel arguments, batch compilation and [C API](include/spark.h).
 [calibrate.py](examples/calibrate.py) demonstrates runtime specialization and optional
 GPU verification.
 
+### Proposed Python API
+
+A future Python frontend could translate expressions on PyTorch or CuPy
+arrays into Spark IR. This example illustrates the proposed syntax.
+`spark.jit` and `spark.clip` are not implemented.
+
+```python
+import spark
+
+@spark.jit
+def normalize(x, mean, scale, bias):
+    return spark.clip((x - mean) * scale + bias, 0, 6)
+```
+
 ## Performance
 
 Across six programs, Spark compiled kernels in **7–27 µs**. Each comparison
@@ -91,6 +123,16 @@ that need more than 58 simultaneous values.
 Run `make -j4 test` with C99, C++17 and Python 3. The offline suite checks
 generated instructions and timing, reconstructs reference cubins byte for byte
 and tests the C and Python interfaces.
+
+## Related work
+
+Spark applies [copy-and-patch compilation](https://fredrikbk.com/publications/copy-and-patch.pdf)
+to NVIDIA machine instructions (SASS). It assigns registers, schedules
+instructions and emits a loadable cubin directly from prebuilt templates.
+
+- [GASS](https://www.cse.ust.hk/~weiwa/papers/gass-ppopp22-poster.pdf) compiles LLVM IR to SASS.
+- [CuAssembler](https://github.com/cloudcores/CuAssembler) assembles and modifies NVIDIA GPU binaries.
+- [Dr.Jit](https://github.com/mitsuba-renderer/drjit-core) builds kernels from PTX templates and caches the compiled machine code.
 
 [Compiler design](docs/DETAILS.md#design) ·
 [Hardware tests](docs/DETAILS.md#run-the-hardware-tests) ·
