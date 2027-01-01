@@ -34,7 +34,7 @@ test80 test89 test90: test%: spark linkcheck
 	./build/linkcheck packs/sm$*.pack tests/fixtures/$*/linked_*.ref
 test-api: spark test_api_c
 	./build/test_api_c
-	python3 -m tests.test_api
+	python3 -m unittest tests.test_api tests.test_expressions
 
 # CUDA tools are needed only for these optional targets.
 packs:
@@ -48,3 +48,8 @@ build/gpuspeed: benchmarks/gpuspeed.cpp src/spark.cpp | build
 bench: spark nvbench
 	python3 -m benchmarks.bench
 	python3 -m tools.verify
+
+.PHONY: demos
+demos: lib
+	python3 -m unittest demos.test_runtime
+	python3 -m demos

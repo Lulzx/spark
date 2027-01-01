@@ -6,6 +6,8 @@ import sys
 from threading import Lock
 from weakref import finalize
 
+from spark_expr import Expr, Kernel, clip, fma, input, lower, maximum, minimum
+
 _name = "libspark.dylib" if sys.platform == "darwin" else "libspark.so"
 _lib = C.CDLL(str(Path(__file__).resolve().parent / "build" / _name))
 
@@ -89,3 +91,15 @@ class Compiler:
             raise TypeError("expected an iterable of IR strings")
         texts = [_source(src) for src in sources]
         return self._image(_link, (_str * len(texts))(*texts), len(texts))
+
+
+def compile(expr, pack="packs/sm80.pack"):
+    """Compile one or more expressions with a trusted pack path or open Compiler."""
+    source, inputs = lower(expr)
+    if isinstance(pack, Compiler):
+        image = pack.compile(source)
+    else:
+        with Compiler(pack) as compiler:
+            image = compiler.compile(source)
+    outputs = len(expr) if isinstance(expr, (list, tuple)) else 1
+    return Kernel(source, image, inputs, outputs)

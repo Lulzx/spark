@@ -87,6 +87,41 @@ Both calls return cubin `bytes` that stay valid after the compiler closes.
 Reuse the compiler to avoid reading the pack for every call. A failed compilation
 raises `spark.SparkError` and leaves the compiler usable. Only open trusted packs.
 
+### Python expressions
+
+Build expressions with named inputs, finite FP32 constants, `+`, `-`, `*`,
+unary negation, positive integer powers, `spark.minimum`, `spark.maximum`,
+`spark.clip` and `spark.fma`. Explicit `fma` rounds once. Ordinary multiplication
+and addition round separately. Powers use repeated squaring.
+
+```python
+import spark
+
+price, cost, quantity = map(spark.input, ("price", "cost", "quantity"))
+margin = price - cost
+with spark.Compiler("packs/sm89.pack") as compiler:
+    kernel = spark.compile((margin, margin * quantity), pack=compiler)
+print(kernel.inputs)  # ('price', 'cost', 'quantity')
+print(kernel.source)
+```
+
+The compiler shares repeated expressions across outputs. Inputs are positional
+in order of first use, with identical names referring to one array. Inspect
+`kernel.inputs` before calling. `spark.lower(expr)` returns the IR and input names.
+`spark.compile` accepts an open compiler or a trusted pack path (default
+`packs/sm80.pack`). The compiled `kernel.image` contains cubin bytes.
+
+Building a kernel works offline. To launch, call `kernel(prices, costs, quantities)`
+with C-contiguous CuPy FP32 arrays of identical shape on the active device.
+Use a matching pack. The first call loads the cubin from memory, and subsequent
+calls reuse the function in the same CUDA context. Calls enqueue work on the
+current stream and return a new array or tuple of arrays in expression order.
+The API does not broadcast inputs or copy host arrays to the GPU.
+
+Run `python3 -m unittest tests.test_cuda` on a supported GPU with CuPy installed.
+The [integration demos](../demos/README.md) include offline verification and
+GPU comparisons.
+
 ### Sensor calibration
 
 Use [calibrate.py](../examples/calibrate.py) to specialize a kernel for each sensor's gain and

@@ -27,6 +27,10 @@ temporary arrays for each operation.
 The host application supplies Spark IR and launches the kernel. Operations
 such as computing a mean or multiplying matrices run separately.
 
+Run the [integration demos](demos/README.md) with SQLite, NumPy and Pillow.
+They check generated instructions offline and optionally compare GPU execution
+with eager CuPy.
+
 ## Quick start
 
 From the repository root, compile the [vector addition example](benchmarks/inputs/add.ir) for an A100.
@@ -80,19 +84,27 @@ IR, kernel arguments, batch compilation and [C API](include/spark.h).
 [calibrate.py](examples/calibrate.py) demonstrates runtime specialization and optional
 GPU verification.
 
-### Proposed Python API
+### Python expressions
 
-A future Python frontend could translate expressions on PyTorch or CuPy
-arrays into Spark IR. This example illustrates the proposed syntax.
-`spark.jit` and `spark.clip` are not implemented.
+Use `spark.input` to build an expression and `spark.compile` to turn it into a
+callable kernel. This example requires CuPy and a supported NVIDIA GPU.
 
 ```python
+import cupy as cp
 import spark
 
-@spark.jit
-def normalize(x, mean, scale, bias):
-    return spark.clip((x - mean) * scale + bias, 0, 6)
+x = spark.input("x")
+y = spark.input("y")
+pack = f"packs/sm{cp.cuda.Device().compute_capability}.pack"
+kernel = spark.compile((x**2 + y**2).clip(0, 100), pack=pack)
+
+a = cp.asarray([3, 8], dtype=cp.float32)
+b = cp.asarray([4, 9], dtype=cp.float32)
+print(kernel(a, b).get())  # [ 25. 100.]
 ```
+
+[Expression API](docs/USAGE.md#python-expressions) ·
+[Five demos and RTX 4090 measurements](demos/README.md#gpu-comparison)
 
 ## Performance
 
