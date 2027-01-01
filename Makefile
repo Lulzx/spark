@@ -11,6 +11,8 @@ nvbench: spark.cpp
 	$(CXX) $(FLAGS) -DNVPTX -I$(CUDA)/include $< $(NVLIB) -lm -ldl -pthread -o $@
 gpucheck: gpucheck.cpp spark.cpp
 	$(CXX) $(FLAGS) -I$(CUDA)/include $< -lcuda -o $@
+gpuspeed: gpuspeed.cpp spark.cpp
+	$(CXX) $(FLAGS) -DNVPTX -I$(CUDA)/include $< $(NVLIB) -lcuda -lm -ldl -pthread -o $@
 linkcheck: linkcheck.cpp spark.cpp
 	$(CXX) $(FLAGS) $< -o $@
 test: test80 test89 test90

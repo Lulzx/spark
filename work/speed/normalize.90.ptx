@@ -1,0 +1,32 @@
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry kernel(.param .u64 p0,.param .u64 p1,.param .u64 p2,.param .u64 p3,.param .u64 p4,.param .u32 count) {
+.reg .u64 a<5>,o; .reg .u32 t,nt,c,i,n; .reg .pred q; .reg .f32 v<64>,w<8>;
+mov.u32 t,%tid.x; mov.u32 nt,%ntid.x; mov.u32 c,%ctaid.x; mad.lo.u32 i,c,nt,t;
+ld.param.u32 n,[count]; setp.ge.u32 q,i,n; @q bra done;
+mul.wide.u32 o,i,4;
+ld.param.u64 a0,[p0]; add.u64 a0,a0,o;
+ld.param.u64 a1,[p1]; add.u64 a1,a1,o;
+ld.param.u64 a2,[p2]; add.u64 a2,a2,o;
+ld.param.u64 a3,[p3]; add.u64 a3,a3,o;
+ld.param.u64 a4,[p4]; add.u64 a4,a4,o;
+ld.global.f32 v0,[a0];
+ld.global.f32 v1,[a1];
+ld.global.f32 v2,[a2];
+ld.global.f32 v3,[a3];
+.reg .f32 x<64>;
+mov.f32 x0,v0;
+mov.f32 x1,v1;
+mov.f32 x2,v2;
+mov.f32 x3,v3;
+sub.rn.f32 x4,x0,x1;
+fma.rn.f32 x5,x4,x2,x3;
+mov.f32 x6,0f00000000;
+max.f32 x7,x5,x6;
+mov.f32 x8,0f40c00000;
+min.f32 x9,x7,x8;
+mov.f32 w0,x9;
+st.global.f32 [a4],w0;
+done: ret;
+}

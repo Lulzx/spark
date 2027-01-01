@@ -12,8 +12,18 @@ int main(int argc,char** argv)try{
         for(int k=0;k<(sections-9)/3;k++){
             char name[16];snprintf(name,sizeof name,"kernel_%04d",k);
             auto text=ref.section(string(".text.")+name),local=ref.section(string(".nv.info.")+name);
-            uint32_t exit;memcpy(&exit,local.data()+pack.infoExit,4);
-            bodies.push_back({text,exit,ref.section(".nv.info")[24*k+8]});
+            Body b;b.text=text;b.regs=ref.section(".nv.info")[24*k+8];
+            // Walk the attributes. Two exits mean the arrays ABI.
+            for(size_t i=0;i+4<=local.size();){
+                uint16_t v;memcpy(&v,&local[i+2],2);
+                if(local[i]==4&&local[i+1]==0x1c){
+                    memcpy(&b.exit,&local[i+v],4);
+                    if(v==8){memcpy(&b.firstExit,&local[i+4],4);b.pointers=ref.section(string(".nv.constant0.")+name).size();}
+                }
+                i+=4+(local[i]==4?v:0);
+            }
+            if(b.pointers)b.pointers=(b.pointers-(pack.sm>=90?0x210:0x160)-4)/8;
+            bodies.push_back(b);
         }
         auto built=pack.link(bodies);
         if(built!=ref.base){

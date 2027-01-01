@@ -18,7 +18,27 @@ The console row gives input, iteration, compile nanoseconds, and output bytes. T
 
 ## Language and ABI
 
+There are two calling conventions. A program whose first line is `arrays` uses separate arrays of any length, which is what most callers want. Without it, the program uses the original fixed planes.
+
+### Separate arrays
+
+```
+arrays
+load 0
+load 1
+add 0 1
+store 0 2
+```
+
+The arguments are one 64-bit device pointer per input, one per output, then a 32-bit unsigned element count. Here that is (a, b, out, n). If a program uses input 5, it takes pointers for inputs 0–5, used or not. Launch a one-dimensional grid of at least ceil(n / blockDim.x) blocks, with the y and z sizes 1. Thread i = blockIdx.x × blockDim.x + threadIdx.x handles element i, and threads at or past n exit before touching memory. Blocks × blockDim.x must stay below 2^32.
+
+An output may be exactly the same array as an input. Arrays that overlap at an offset give undefined results. The kernel is always linked as kernel_0000, or by its position in a batch, and both conventions can share a cubin.
+
+### Fixed planes
+
 The kernel entry is called kernel. Pass one 64-bit device pointer to 40 consecutive planes of 1024 FP32 values. Launch exactly one block of up to 1024 threads in x with y=z=1. Thread t accesses element t of each plane. There is no bounds guard or grid indexing. Use separate launches or adjust the base pointer for other tiles with this memory layout.
+
+### Operations
 
 Each line produces a new value unless it is a store. Number all value-producing operations from zero, including the first load. Tokens are whitespace separated. No comments or punctuation are accepted.
 
@@ -36,20 +56,6 @@ store 1 3
 
 This writes (input0 - input1) squared plus input1 times input2 to output 0, and the difference to output 1. Arithmetic is FP32, individually rounded, with subnormals kept. Load takes an input plane index 0–31. Add, sub, mul, min and max take two previously defined value IDs. Fma takes three and computes a × b + c with one rounding. Min and max return the other operand when one is NaN. Const makes a value from a decimal number or from raw FP32 bits such as 0x7f800000. It occupies a register and an instruction slot. Store takes an output index 0–7 followed by a value ID and writes plane 32 + index. Stores form a terminal suffix. Repeated writes to the same plane are rejected. Maximum 64 IR operations, up to 28 live values, no spills. No arbitrary CUDA source, dynamic addressing, branching, reductions, FP16 or shared memory.
 
-## Relation to FTLC
-
-[FTLC](https://github.com/rysana-os/ftlc) is a separate, much broader compiler. Since 0.6.0 (31 December 2026) its experimental [CUDA build](https://github.com/rysana-os/ftlc/blob/master/docs/cuda.md) compiles CUDA C++, host and device code, and leaves the final step to machine code to the NVIDIA driver when the program first starts. Spark covers only that final step, for a handful of FP32 operations in a fixed memory layout, and needs neither ptxas nor the driver's compiler. It does not read PTX or CUDA C++, so the two do not work together today. Spark has no FTLC dependency.
-
-## Design
-
-bootstrap.py compiles one synthetic seed per SM. It checks the expected native opcode layout and records code and metadata positions. The seed supplies the ELF container, five-instruction address prologue and independent 16-byte instruction templates. A second seed supplies templates for fused multiply-add, min, max and constants, stored with operands and scheduling cleared. Only these seeds are needed. The workload corpus never participates in stencil generation.
-
-spark.cpp parses the text, checks operands and computes last uses. A register bitmap assigns R4–R31. Arithmetic may reclaim a dying source for its destination. R0–R3 stay reserved. The emitter copies and patches native LDG.E, STG.E, FADD, negated-input FADD and FMUL instructions, relocates EXIT and the trailing self-branch, and fills unused slots with NOPs. It updates the exit metadata and register counts including the pre-Hopper section field. The static file size reflects the maximum capacity. The executed instruction stream varies in length.
-
-Loads overlap. All loads are emitted first when that fits in the 28 working registers, otherwise source order is kept. Each load signals one of dependency barriers 2–5, and only an instruction that touches the loaded register waits. With more than four outstanding loads the last barrier is shared, which ptxas also does. Arithmetic uses a fixed six-cycle stall, where ptxas goes as low as four cycles and interleaves independent work. Spark and ptxas both use 5,214 static slots through EXIT summed across the corpus, including the prologue. Slot count is not a timing prediction.
-
-sass.py holds a static model of the register timing. Assuming every load takes 500 cycles, the median corpus kernel takes 1.14 times the modelled cycles of the ptxas version (1.49 times at 100 cycles, 1.07 at 1000). The model ignores caches, bandwidth and contention between warps. Mean declared register count is 12.6, against 13.8 for ptxas. Every kernel declares two registers more than it uses, as ptxas does. Without them an A100 and an RTX 4090 both faulted on the first kernel that used R14.
-
 A fused normalization, clamp((x - mean) × scale + bias, 0, 6), with inputs 0–3 in that order:
 
 ```
@@ -66,6 +72,20 @@ min 7 8
 store 0 9
 ```
 
+## Relation to FTLC
+
+[FTLC](https://github.com/rysana-os/ftlc) is a separate, much broader compiler. Since 0.6.0 (31 December 2026) its experimental [CUDA build](https://github.com/rysana-os/ftlc/blob/master/docs/cuda.md) compiles CUDA C++, host and device code, and leaves the final step to machine code to the NVIDIA driver when the program first starts. Spark covers only that final step, for elementwise FP32 programs, and needs neither ptxas nor the driver's compiler. It does not read PTX or CUDA C++, so the two do not work together today. Spark has no FTLC dependency.
+
+## Design
+
+bootstrap.py compiles synthetic seeds per SM. The first supplies the container and the fixed-plane instructions. bootstrap.py checks the expected native opcode layout and records code and metadata positions. The seed supplies the ELF container, five-instruction address prologue and independent 16-byte instruction templates. A second seed supplies templates for fused multiply-add, min, max and constants, stored with operands and scheduling cleared. A third supplies the grid index, bounds check and argument reads for arrays programs. Hopper reads arguments differently from Ampere and Ada, so there are two sequences. Only these seeds are needed. The workload corpus never participates in stencil generation.
+
+spark.cpp parses the text, checks operands and computes last uses. A register bitmap assigns R4–R31. In arrays programs, each access also needs a register pair for its address. Spare registers supply as many pairs as they can so that accesses overlap, and R2:R3 serves the rest one at a time. Arithmetic may reclaim a dying source for its destination. R0–R3 stay reserved. The emitter copies and patches native LDG.E, STG.E, FADD, negated-input FADD and FMUL instructions, relocates EXIT and the trailing self-branch, and fills unused slots with NOPs. It updates the exit metadata and register counts including the pre-Hopper section field. The static file size reflects the maximum capacity. The executed instruction stream varies in length.
+
+Loads overlap. All loads are emitted first when that fits in the 28 working registers, otherwise source order is kept. Each load signals one of dependency barriers 2–5, and only an instruction that touches the loaded register waits. With more than four outstanding loads the last barrier is shared, which ptxas also does. Arithmetic uses a fixed six-cycle stall, where ptxas goes as low as four cycles and interleaves independent work. Spark and ptxas both use 5,214 static slots through EXIT summed across the corpus, including the prologue. Slot count is not a timing prediction.
+
+sass.py holds a static model of the register timing. Assuming every load takes 500 cycles, the median corpus kernel takes 1.14 times the modelled cycles of the ptxas version (1.49 times at 100 cycles, 1.07 at 1000). The model ignores caches, bandwidth and contention between warps. Mean declared register count is 12.6, against 13.8 for ptxas. Every kernel declares two registers more than it uses, as ptxas does. Without them an A100 and an RTX 4090 both faulted on the first kernel that used R14.
+
 ## Many kernels in one cubin
 
 ```sh
@@ -76,7 +96,7 @@ Input paths come from stdin, one per line. The kernels are named kernel_0000, ke
 
 The container is built from sections of the seed already in each pack. Text is trimmed to each kernel's length, so the 48 corpus kernels take about 1.9 KB each on SM80 instead of 4.8 KB in separate files. Compiling and linking them took about 1 µs per kernel on an Apple Silicon Mac, and that stayed flat up to 4,800 kernels.
 
-linkcheck extracts the instructions from real ptxas cubins with 1, 2, 3 and 48 kernels, runs them through the Spark linker, and requires the result to equal the ptxas file byte for byte. linkrefs.py regenerates those references. Run make test for this and the other offline tests. gpucheck loads linked cubins on a GPU and times them.
+linkcheck extracts the instructions from real ptxas cubins with 1, 2, 3 and 48 kernels, and one mixing both calling conventions, runs them through the Spark linker, and requires the result to equal the ptxas file byte for byte. linkrefs.py regenerates those references. Run make test for this and the other offline tests. gpucheck loads linked cubins on a GPU and times them.
 
 ## Reproduce the experiment
 

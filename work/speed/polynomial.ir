@@ -1,0 +1,29 @@
+arrays
+load 0
+const 1.000000
+const 0.500000
+const 0.333333
+const 0.250000
+const 0.200000
+const 0.166667
+const 0.142857
+const 0.125000
+const 0.111111
+const 0.100000
+const 0.090909
+const 0.083333
+const 0.076923
+fma 13 0 12
+fma 14 0 11
+fma 15 0 10
+fma 16 0 9
+fma 17 0 8
+fma 18 0 7
+fma 19 0 6
+fma 20 0 5
+fma 21 0 4
+fma 22 0 3
+fma 23 0 2
+fma 24 0 1
+fma 25 0 1
+store 0 26

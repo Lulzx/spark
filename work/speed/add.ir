@@ -1,0 +1,5 @@
+arrays
+load 0
+load 1
+add 0 1
+store 0 2

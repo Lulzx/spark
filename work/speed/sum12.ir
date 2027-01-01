@@ -1,0 +1,25 @@
+arrays
+load 0
+load 1
+load 2
+load 3
+load 4
+load 5
+load 6
+load 7
+load 8
+load 9
+load 10
+load 11
+add 0 1
+add 12 2
+add 13 3
+add 14 4
+add 15 5
+add 16 6
+add 17 7
+add 18 8
+add 19 9
+add 20 10
+add 21 11
+store 0 22

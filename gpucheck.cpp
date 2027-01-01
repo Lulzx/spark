@@ -13,14 +13,15 @@ static double delta(Clock::time_point a, Clock::time_point b){
     return chrono::duration<double,micro>(b-a).count();
 }
 // The IR's meaning, computed on the CPU for every element.
-static void evaluate(const string& src,vector<float>& data){
-    Program p(src);vector<vector<float>> v(p.n,vector<float>(1024));
+// data holds 32 input planes and then 8 output planes of n elements.
+static void evaluate(const Program& p,vector<float>& data,size_t n=1024){
+    vector<vector<float>> v(p.n,vector<float>(n));
     for(int i=0;i<p.n;i++){
         auto& o=p.ops[i];const char k=o.kind;const int a=k=='l'||k=='s'?o.imm:o.src[0],b=k=='s'?o.src[0]:o.src[1];
         float constant;memcpy(&constant,&o.imm,4);
-        for(int t=0;t<1024;t++){
-            if(k=='l')v[i][t]=data[a*1024+t];
-            else if(k=='s')data[(32+a)*1024+t]=v[b][t];
+        for(size_t t=0;t<n;t++){
+            if(k=='l')v[i][t]=data[a*n+t];
+            else if(k=='s')data[(32+a)*n+t]=v[b][t];
             else if(k=='c')v[i][t]=constant;
             else if(k=='f')v[i][t]=fmaf(v[a][t],v[b][t],v[o.src[2]][t]);
             else if(k=='m'||k=='M'){ // the number if one side is NaN, and -0 < +0
@@ -31,6 +32,45 @@ static void evaluate(const string& src,vector<float>& data){
             else v[i][t]=k=='+'?v[a][t]+v[b][t]:k=='-'?v[a][t]-v[b][t]:v[a][t]*v[b][t];
         }
     }
+}
+static bool same(float a,float b){return !memcmp(&a,&b,4)||(isnan(a)&&isnan(b));}
+// Run an arrays kernel on separate allocations. Every length leaves the last block partly
+// past the end, and a guard after each output must survive. With inPlace, the
+// first output written is also the first input read.
+static bool checkArrays(CUfunction f,CUstream stream,const Program& p,size_t n,unsigned block,bool inPlace){
+    constexpr size_t guard=512;
+    const int arrays=p.inputs+p.outputs;
+    vector<float> data(40*n);mt19937 rng(n);
+    for(auto& v:data)v=uniform_real_distribution<float>(-2,2)(rng);
+    vector<float> want=data;evaluate(p,want,n);
+    vector<CUdeviceptr> ptr(arrays);vector<void*> args;
+    for(int i=0;i<arrays;i++){
+        cu(cuMemAlloc(&ptr[i],(n+guard)*4));cu(cuMemsetD32(ptr[i],0x7f123456,n+guard));
+        int plane=i<p.inputs?i:32+i-p.inputs;
+        cu(cuMemcpyHtoD(ptr[i],&data[plane*n],n*4));
+    }
+    cu(cuCtxSynchronize());
+    vector<CUdeviceptr> used=ptr;
+    if(inPlace){
+        int in=-1,out=-1;
+        for(auto& o:p.ops){
+            if(o.kind=='l'&&in<0)in=o.imm;
+            if(o.kind=='s'&&out<0)out=o.imm;
+        }
+        used[p.inputs+out]=used[in];
+    }
+    unsigned count=n;for(auto& x:used)args.push_back(&x);
+    args.push_back(&count);
+    cu(cuLaunchKernel(f,(n+block-1)/block,1,1,block,1,1,0,stream,args.data(),nullptr));
+    cu(cuStreamSynchronize(stream));
+    bool good=true;vector<float> got(n+guard);
+    for(int o=0;o<p.outputs&&good;o++){
+        cu(cuMemcpyDtoH(got.data(),used[p.inputs+o],(n+guard)*4));
+        for(size_t j=0;j<n&&good;j++)good=same(want[(32+o)*n+j],got[j]);
+        for(size_t j=n;j<n+guard&&good;j++){unsigned u;memcpy(&u,&got[j],4);good=u==0x7f123456;}
+    }
+    for(auto x:ptr)cu(cuMemFree(x));
+    return good;
 }
 // Usage: gpucheck [EXTRA.ir ...]. Extra programs are checked against the CPU.
 int main(int argc,char** argv)try{
@@ -119,7 +159,19 @@ int main(int argc,char** argv)try{
         CUmodule m;cu(cuModuleLoadData(&m,pack.compile(views).data()));
         for(size_t k=0;k<extra.size();k++){
             char name[32];snprintf(name,sizeof name,"kernel_%04zu",k);CUfunction f;cu(cuModuleGetFunction(&f,m,name));
-            vector<float> want=data,got(size);evaluate(extra[k],want);
+            Program p(extra[k]);
+            if(p.arrays){
+                const size_t lengths[]={1,255,1000,4097,70001};const unsigned blocks[]={1,64,256,1024};
+                for(size_t n:{lengths[k%5],lengths[(k/5)%5]})for(bool inPlace:{false,true}){
+                    if(inPlace&&!p.inputs)continue;
+                    unsigned block=blocks[(k+inPlace)%4];
+                    if(!checkArrays(f,stream,p,n,block,inPlace)){
+                        cerr<<"Mismatch: "<<argv[k+1]<<" n "<<n<<" block "<<block<<(inPlace?" in place":"")<<'\n';return 1;
+                    }
+                }
+                continue;
+            }
+            vector<float> want=data,got(size);evaluate(p,want);
             cu(cuMemcpyHtoD(ptr,data.data(),size*sizeof(float)));cu(cuCtxSynchronize()); // the upload may still be in flight
             cu(cuLaunchKernel(f,1,1,1,1024,1,1,0,stream,args,nullptr));
             CUresult r=cuStreamSynchronize(stream);

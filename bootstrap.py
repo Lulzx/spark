@@ -73,18 +73,55 @@ ld.global.f32 a,[p]; ld.global.f32 b,[p+4096]; ld.global.f32 d,[p+8192];
         p=Path(d)/'extra.ptx';p.write_text(src)
         subprocess.run(['ptxas','-O3','-arch=sm_'+str(sm),str(p),'-o',d+'/extra'],check=True)
         code=section(Path(d+'/extra').read_bytes(),'.text.kernel')[2]
+    grid=arrays(sm)
     # instruction bits left after clearing destination, sources and scheduling
     want={'ffma':0x7223,'min':0x7209|0x0380<<80,'max':0x7209|0x0780<<80,'mov':0x7802|0x0f00<<64}
     ones=lambda at,n:((1<<n)-1)<<at
     clear=ones(16,16)|ones(32,8)|ones(64,8)|ones(105,21)
+    def find(code,name,bits,drop):
+        for i in range(0,len(code),16):
+            w=int.from_bytes(code[i:i+16],'little')&~(drop|ones(105,21))
+            if w==bits:return w.to_bytes(16,'little')
+        raise ValueError(f'no {name} template for sm_{sm}, use CUDA 12.9.86')
     out=b''
     for name,bits in want.items():
         drop=clear if name!='mov' else ones(16,8)|ones(32,32)|ones(105,21)
-        for i in range(0,len(code),16):
-            w=int.from_bytes(code[i:i+16],'little')&~drop
-            if w==bits:out+=w.to_bytes(16,'little');break
-        else:raise ValueError(f'no {name} template for sm_{sm}, use CUDA 12.9.86')
+        out+=find(code,name,bits,drop)
+    # Arrays ABI. Order matches the enum in spark.cpp.
+    dst,a,b,c,offset=ones(16,8),ones(24,8),ones(32,8),ones(64,8),ones(40,16)
+    new=sm>=90
+    for name,bits,drop in[
+        ('tid',0x7919|0x21<<72,dst),('ctaid',0x7919|0x25<<72,dst),
+        ('predicated exit',0x094d|0x0380<<80,0),
+        ('descriptor',0x7ab9|4<<16|(0x208 if new else 0x118)//4<<40|0x0a00<<64,0),
+        ('index',0x7c24|0x0f8e02<<72 if new else 0x7a24|0x078e02<<72,dst|a|b|c),
+        ('bound',0x7c0c|0x0bf06070<<64 if new else 0x7a0c|0x03f06070<<64,a|b|offset),
+        ('wide',0x7825|4<<32|0x078e00<<72 if new else 0x7625|0x078e00<<72,dst|a|c|(0 if new else offset)),
+        ('ldc',0x7b82|0xff<<24|0x0a00<<64,dst|offset),('uldc',0x7ab9|0x0800<<64,dst|offset)]:
+        # Only Hopper reads arguments through LDC and ULDC.
+        out+=bytes(16) if 'ldc' in name and not new else find(grid,name,bits,drop)
     return out
+def array_ptx(sm,inputs,outputs,body,name='kernel'):
+    """PTX for the arrays ABI. body uses v0.. for loaded inputs and w0.. for outputs."""
+    n=inputs+outputs
+    head=f'.version 8.0\n.target sm_{sm}\n.address_size 64\n'
+    text=f'''.visible .entry {name}({",".join([f".param .u64 p{i}" for i in range(n)]+[".param .u32 count"])}) {{
+.reg .u64 a<{n}>,o; .reg .u32 t,nt,c,i,n; .reg .pred q; .reg .f32 v<64>,w<8>;
+mov.u32 t,%tid.x; mov.u32 nt,%ntid.x; mov.u32 c,%ctaid.x; mad.lo.u32 i,c,nt,t;
+ld.param.u32 n,[count]; setp.ge.u32 q,i,n; @q bra done;
+mul.wide.u32 o,i,4;
+'''
+    for k in range(n):text+=f'ld.param.u64 a{k},[p{k}]; add.u64 a{k},a{k},o;\n'
+    for k in range(inputs):text+=f'ld.global.f32 v{k},[a{k}];\n'
+    text+=body
+    for k in range(outputs):text+=f'st.global.f32 [a{inputs+k}],w{k};\n'
+    return head,text+'done: ret;\n}\n'
+def arrays(sm):
+    head,text=array_ptx(sm,2,1,'add.rn.f32 w0,v0,v1;\n')
+    with tempfile.TemporaryDirectory() as d:
+        p=Path(d)/'arrays.ptx';p.write_text(head+text)
+        subprocess.run(['ptxas','-O3','-arch=sm_'+str(sm),str(p),'-o',d+'/arrays'],check=True)
+        return section(Path(d+'/arrays').read_bytes(),'.text.kernel')[2]
 if __name__=='__main__':
     for sm in [80,89,90]:
         raw=build(sm);Path(f'sm{sm}.pack').write_bytes(raw[:24]+extras(sm)+raw[24:])
