@@ -1,6 +1,6 @@
 # Spark | A native CUDA copy-and-patch prototype
 
-Spark compiles a small straight-line, single-assignment language into an NVIDIA ELF cubin for SM80, SM89 or SM90. C++17, no CUDA toolkit or FTLC dependency in the online compiler. The offline template extractor uses NVIDIA ptxas 12.9.86. This is experimental output. No GPU has executed these images in this study.
+Spark compiles a small straight-line, single-assignment language into an NVIDIA ELF cubin for SM80, SM89 or SM90. C++17, no CUDA toolkit or FTLC dependency in the online compiler. The offline template extractor uses NVIDIA ptxas 12.9.86. This is experimental. It has run correctly on an A100 and an RTX 4090 (see Hardware results).
 
 ## Quick start
 
@@ -36,6 +36,10 @@ store 1 3
 
 This writes (input0 - input1) squared plus input1 times input2 to output 0, and the difference to output 1. Arithmetic is FP32, individually rounded. Load takes an input plane index 0–31. Add, sub and mul take two previously defined value IDs. Store takes an output index 0–7 followed by a value ID and writes plane 32 + index. Stores form a terminal suffix. Repeated writes to the same plane are rejected. Maximum 64 IR operations, up to 28 live values, no spills. No arbitrary CUDA source, dynamic addressing, branching, reductions, FP16 or shared memory.
 
+## Relation to FTLC
+
+[FTLC](https://github.com/rysana-os/ftlc) is a separate, much broader compiler. Since 0.6.0 (31 December 2026) its experimental [CUDA build](https://github.com/rysana-os/ftlc/blob/master/docs/cuda.md) compiles CUDA C++, host and device code, and leaves the final step to machine code to the NVIDIA driver when the program first starts. Spark covers only that final step, for five FP32 operations in a fixed memory layout, and needs neither ptxas nor the driver's compiler. It does not read PTX or CUDA C++, so the two do not work together today. Spark has no FTLC dependency.
+
 ## Design
 
 bootstrap.py compiles one synthetic seed per SM. It checks the expected native opcode layout and records code and metadata positions. The seed supplies the ELF container, five-instruction address prologue and independent 16-byte instruction templates. Only that seed is needed. The workload corpus never participates in stencil generation.
@@ -44,7 +48,7 @@ spark.cpp parses the text, checks operands and computes last uses. A register bi
 
 Loads overlap. All loads are emitted first when that fits in the 28 working registers, otherwise source order is kept. Each load signals one of dependency barriers 2–5, and only an instruction that touches the loaded register waits. With more than four outstanding loads the last barrier is shared, which ptxas also does. Arithmetic uses a fixed six-cycle stall, where ptxas goes as low as four cycles and interleaves independent work. Spark and ptxas both use 5,214 static slots through EXIT summed across the corpus, including the prologue. Slot count is not a timing prediction.
 
-sass.py holds a static model of the register timing. Assuming every load takes 500 cycles, the median corpus kernel takes 1.14 times the modelled cycles of the ptxas version (1.49 times at 100 cycles, 1.07 at 1000). The model ignores caches, bandwidth and contention between warps. Mean register count is 11.3, against 13.8 for ptxas. Hardware issue rules, control bits and resource metadata remain unverified on a device.
+sass.py holds a static model of the register timing. Assuming every load takes 500 cycles, the median corpus kernel takes 1.14 times the modelled cycles of the ptxas version (1.49 times at 100 cycles, 1.07 at 1000). The model ignores caches, bandwidth and contention between warps. Mean declared register count is 12.6, against 13.8 for ptxas. Every kernel declares two registers more than it uses, as ptxas does. Without them an A100 and an RTX 4090 both faulted on the first kernel that used R14.
 
 ## Many kernels in one cubin
 
@@ -56,7 +60,7 @@ Input paths come from stdin, one per line. The kernels are named kernel_0000, ke
 
 The container is built from sections of the seed already in each pack. Text is trimmed to each kernel's length, so the 48 corpus kernels take about 1.9 KB each on SM80 instead of 4.8 KB in separate files. Compiling and linking them took about 1 µs per kernel on an Apple Silicon Mac, and that stayed flat up to 4,800 kernels.
 
-linkcheck extracts the instructions from real ptxas cubins with 1, 2, 3 and 48 kernels, runs them through the Spark linker, and requires the result to equal the ptxas file byte for byte. linkrefs.py regenerates those references. Run make test for this and the other offline tests. No driver has loaded a linked cubin yet. gpucheck measures whether batching reduces load time per kernel.
+linkcheck extracts the instructions from real ptxas cubins with 1, 2, 3 and 48 kernels, runs them through the Spark linker, and requires the result to equal the ptxas file byte for byte. linkrefs.py regenerates those references. Run make test for this and the other offline tests. gpucheck loads linked cubins on a GPU and times them.
 
 ## Reproduce the experiment
 
@@ -91,9 +95,24 @@ results/times.csv has raw nanoseconds and sizes. results/verification.csv has pe
 
 verify.py checks the common address prologue against the reference, interprets the disassembled memory and arithmetic operations of each body using NumPy, and compares their output bits with a separate IR evaluator. It checks output plane selection, register bounds, exit metadata and Hopper SW_WAR preservation. All 144 cases agreed, 334,848 FP32 results per backend. The finite test uses 1,024 lanes of uniform values in [-0.12, 0.12] per input plane. The simulator assumes the common prologue computes base + 4 * threadIdx.x. sass.py separately checks stalls and load barriers against a model inferred from ptxas output. Neither simulates the real GPU pipeline, the driver or special floating-point modes. The IR test set does not cover all legal inputs.
 
-## Hardware test still required
+## Hardware results
 
-The CUDA driver test compiled to an object against CUDA 12.9 headers here. No local NVIDIA GPU or driver was available to link and execute it. On a matching GPU, rebuild the packs and regenerate benchmarks as above. Use only your own trusted binaries. With the driver library on the link path run the following in separate processes.
+An A100-SXM4 (SM80, AMD Ryzen 5 5600 host) and an RTX 4090 (SM89, AMD EPYC 7402P host), both on driver 610.57.04, each ran gpucheck ten times, five each with eager and lazy module loading. Every run passed: the 48 corpus kernels gave the same bits as the ptxas versions, separately and in linked cubins of 1, 4, 16 and 48, and 428 further programs matched a CPU evaluation. Those include random programs and the 28-live-value maximum. NaN results count as equal whatever their payload.
+
+Medians in microseconds per kernel, eager loading, compile through first completed launch:
+
+| | A100 compile | load | total | RTX 4090 compile | load | total |
+|---|---:|---:|---:|---:|---:|---:|
+| ptxas cubin, already compiled | 0 | 24.6 | 34.4 | 0 | 27.6 | 35.5 |
+| Spark, one kernel per cubin | 2.6 | 27.9 | 40.3 | 4.0 | 33.8 | 45.7 |
+| Spark, 16 kernels per cubin | 1.2 | 8.1 | 12.8 | 1.8 | 10.5 | 15.6 |
+| Spark, 48 kernels per cubin | 2.3 | 8.3 | 14.0 | 4.3 | 10.5 | 17.9 |
+
+For single kernels, loading the module costs eight to eleven times as much as compiling. Batching 16 kernels cuts load time per kernel to under a third, and 48 gains nothing more. These are launches of 1,024 threads, so they say little about execution speed on real workloads. Raw rows are in results/hardware.
+
+SM90 has not run on a GPU.
+
+## Run the hardware test
 
 ```sh
 make gpucheck CUDA=/usr/local/cuda

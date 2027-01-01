@@ -138,7 +138,7 @@ struct Pack {
             memcpy(d,base.data()+start+16*stencil,16);return d;
         };
         unsigned freeMask=0xfffffff0u; // R0..3 reserved, R2:R3 holds the address
-        int reg[64]={}, count=8;
+        int reg[64]={}, count=6; // the prologue uses up to R5
         // Loads overlap. Each one signals a dependency barrier (2..5, as ptxas does)
         // and only an instruction touching its register waits. pend[b] holds the
         // registers still owed by barrier 2+b. Barriers count, so loads may share one.
@@ -194,7 +194,9 @@ struct Pack {
         }
         drain(emit(138),~0u); // only loads nobody used are still outstanding here
         emit(139);
-        regs=(count+1)&~1;
+        // The hardware keeps two registers of the allocation for itself. ptxas always
+        // declares them, and without them the top registers are illegal to touch.
+        regs=count+2;
         return pc-2;
     }
     void nops(unsigned char* text,int from,int to)const{

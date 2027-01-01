@@ -7,7 +7,7 @@ targets=[int(x) for x in sys.argv[1:]] or [80,89,90]   # python3 test.py 80 runs
 def stress(n):
     return ''.join(f'load {i}\n' for i in range(n))+''.join(f'add {0 if i==1 else n+i-2} {i}\n' for i in range(1,n))+f'store 0 {n*2-2}'
 bad=['','load 0','load 32 store 0 0','load -1 store 0 0','load 0 store 8 0','load 0 store 0 1','mul 0 0 store 0 0','load 0 store 0 0 store 0 0','load 0 store 1 0 load 1','load 0 div 0 0 store 0 1',stress(29),'load 0 '*64+'store 0 1']
-good=[('load 31 store 7 0',8),(stress(28),32),('load 0 '*63+'store 0 62',8),('load 1\n'+''.join(f'add {i} {i}\n' for i in range(62))+'store 7 62',8)]
+good=[('load 31 store 7 0',8),(stress(28),34),('load 0 '*63+'store 0 62',8),('load 1\n'+''.join(f'add {i} {i}\n' for i in range(62))+'store 7 62',8)]
 def fuzz(rng):
     """Random legal program, including unused values, late loads and high pressure."""
     ops=[];n=0;late=rng.random();reach=rng.choice([3,12,64])
@@ -41,7 +41,9 @@ with TemporaryDirectory() as d:
             p=run(['./spark',f'sm{sm}.pack',path,out],capture_output=True,text=True)
             if p.returncode:
                 assert 'register pressure' in p.stderr and j,(src,p.stderr);rejected+=1;continue
-            ins,width=checked(src,out.read_bytes());ran+=1;peak=max(peak,width)
+            ins,width=checked(src,out.read_bytes());ran+=1
+            top=max(5,*(r for i in ins for r in (*i.src,i.dst or 0)))
+            assert bootstrap.section(out.read_bytes(),'.nv.info')[2][8]==top+3,src;peak=max(peak,width)
             # The checker must notice each needed wait going missing.
             for n,i in enumerate(ins):
                 if i.wait:

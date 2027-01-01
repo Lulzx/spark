@@ -12,7 +12,20 @@ static void cu(CUresult r){
 static double delta(Clock::time_point a, Clock::time_point b){
     return chrono::duration<double,micro>(b-a).count();
 }
-int main()try{
+// The IR's meaning, computed on the CPU for every element.
+static void evaluate(const string& src,vector<float>& data){
+    Program p(src);vector<vector<float>> v(p.n,vector<float>(1024));
+    for(int i=0;i<p.n;i++){
+        auto [k,a,b]=p.ops[i];
+        for(int t=0;t<1024;t++){
+            if(k=='l')v[i][t]=data[a*1024+t];
+            else if(k=='s')data[(32+a)*1024+t]=v[b][t];
+            else v[i][t]=k=='+'?v[a][t]+v[b][t]:k=='-'?v[a][t]-v[b][t]:v[a][t]*v[b][t];
+        }
+    }
+}
+// Usage: gpucheck [EXTRA.ir ...]. Extra programs are checked against the CPU.
+int main(int argc,char** argv)try{
     CUdevice device;CUcontext context;CUstream stream;CUdeviceptr ptr;
     cu(cuInit(0));cu(cuDeviceGet(&device,0));
     int maj,minr,drv;
@@ -78,7 +91,7 @@ int main()try{
         // Kernels share output planes, so check each one again on fresh data, untimed.
         vector<float> got(size);
         for(size_t k=0;k<n;k++){
-            cu(cuMemcpyHtoD(ptr,data.data(),size*sizeof(float)));
+            cu(cuMemcpyHtoD(ptr,data.data(),size*sizeof(float)));cu(cuCtxSynchronize()); // the upload may still be in flight
             cu(cuLaunchKernel(fs[k],1,1,1,1024,1,1,0,stream,args,nullptr));cu(cuStreamSynchronize(stream));
             cu(cuMemcpyDtoH(got.data(),ptr,size*sizeof(float)));
             for(size_t j=0;j<size;j++){
@@ -90,6 +103,25 @@ int main()try{
         }
         auto u=Clock::now();cu(cuModuleUnload(m));auto v=Clock::now();
         cout<<"batch"<<n<<",spark,"<<delta(a,b)<<','<<delta(b,c)<<','<<delta(c,d)<<','<<delta(d,e)<<','<<delta(e,z)<<','<<delta(a,z)<<','<<delta(u,v)<<'\n';
+    }
+    if(argc>1){
+        vector<string> extra;
+        for(int i=1;i<argc;i++){auto b=readFile(argv[i]);extra.emplace_back(b.begin(),b.end());}
+        vector<string_view> views(extra.begin(),extra.end());
+        CUmodule m;cu(cuModuleLoadData(&m,pack.compile(views).data()));
+        for(size_t k=0;k<extra.size();k++){
+            char name[32];snprintf(name,sizeof name,"kernel_%04zu",k);CUfunction f;cu(cuModuleGetFunction(&f,m,name));
+            vector<float> want=data,got(size);evaluate(extra[k],want);
+            cu(cuMemcpyHtoD(ptr,data.data(),size*sizeof(float)));cu(cuCtxSynchronize()); // the upload may still be in flight
+            cu(cuLaunchKernel(f,1,1,1,1024,1,1,0,stream,args,nullptr));
+            CUresult r=cuStreamSynchronize(stream);
+            if(r!=CUDA_SUCCESS){cerr<<"Failed: "<<argv[k+1]<<'\n';cu(r);}
+            cu(cuMemcpyDtoH(got.data(),ptr,size*sizeof(float)));
+            for(size_t j=0;j<size;j++)if(memcmp(&want[j],&got[j],4)&&!(isnan(want[j])&&isnan(got[j]))){
+                cerr<<"Mismatch: "<<argv[k+1]<<" float "<<j<<" want "<<want[j]<<" got "<<got[j]<<'\n';return 1;
+            }
+        }
+        cu(cuModuleUnload(m));cerr<<extra.size()<<" extra programs match the CPU\n";
     }
     cu(cuMemFree(ptr));cu(cuStreamDestroy(stream));cu(cuDevicePrimaryCtxRelease(device));
     cerr<<"48 kernel pairs and 4 batched cubins agreed\n";return 0;

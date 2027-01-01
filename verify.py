@@ -75,7 +75,9 @@ def verify(p,mem):
     n=info[8]
     if p.parent.name=="90":assert bytes.fromhex("0436040008000000") in loc
     else:assert image[section(image,".text.kernel")[0]+47]==n
-    assert n>max(int(x) for s in a[:a.index('EXIT')] for x in re.findall(r'\bR(\d+)',s))
+    # ptxas declares two registers beyond the highest it uses. Fewer faults on hardware.
+    for ins,count in((a,n),(b,section(ref.read_bytes(),'.nv.info')[2][8])):
+        assert count==3+max(int(x) for s in ins[:ins.index('EXIT')] for x in re.findall(r'\bR(\d+)',s)),p
     i=loc.index(bytes.fromhex('041c0400'))+4
     assert int.from_bytes(loc[i:i+4],'little')==16*a.index('EXIT')
     return [p.parent.name,p.stem,len(code.splitlines()),code.count('load'),len(expected),n,a.index('EXIT')+1,b.index('EXIT')+1,len(expected)*mem.shape[1]]
