@@ -1,0 +1,27 @@
+load 27
+load 26
+load 8
+load 16
+load 30
+load 5
+load 4
+sub 3 4
+sub 0 5
+sub 4 2
+add 6 2
+mul 10 1
+sub 11 5
+load 14
+add 12 13
+mul 2 14
+sub 7 14
+mul 15 9
+sub 16 17
+sub 17 14
+add 14 1
+add 5 8
+add 9 19
+store 6 21
+store 0 20
+store 7 22
+store 3 18

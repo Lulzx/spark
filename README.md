@@ -1,0 +1,92 @@
+# Spark | A native CUDA copy-and-patch prototype
+
+Spark compiles a small straight-line, single-assignment language into an NVIDIA ELF cubin for SM80, SM89 or SM90. C++17, no CUDA toolkit or FTLC dependency in the online compiler. The offline template extractor uses NVIDIA ptxas 12.9.86. This is experimental output. No GPU has executed these images in this study.
+
+## Quick start
+
+On little-endian Linux with GCC, from the extracted directory, use the supplied packs or regenerate them locally. Use only trusted packs and inputs.
+
+```sh
+make spark
+./spark sm80.pack example.ir example.cubin
+python3 test.py
+# Optional with NVIDIA CUDA tools
+nvdisasm -c example.cubin
+```
+
+The console row gives input, iteration, compile nanoseconds, and output bytes. The command line process includes startup and I/O beyond that number. For in-process use, construct one Pack from a trusted pack file and call pack.compile(source) once per kernel. See spark.cpp. A caller can also supply whitespace-separated input/output path pairs, one per line, on stdin to ./spark sm80.pack --batch - . File names in batch mode cannot contain whitespace.
+
+## Language and ABI
+
+The kernel entry is called kernel. Pass one 64-bit device pointer to 40 consecutive planes of 1024 FP32 values. Launch exactly one block of up to 1024 threads in x with y=z=1. Thread t accesses element t of each plane. There is no bounds guard or grid indexing. Use separate launches or adjust the base pointer for other tiles with this memory layout.
+
+Each line produces a new value unless it is a store. Number all value-producing operations from zero, including the first load. Tokens are whitespace separated. No comments or punctuation are accepted.
+
+```
+load 0
+load 1
+load 2
+sub 0 1
+mul 3 3
+mul 1 2
+add 4 5
+store 0 6
+store 1 3
+```
+
+This writes (input0 - input1) squared plus input1 times input2 to output 0, and the difference to output 1. Arithmetic is FP32, individually rounded. Load takes an input plane index 0–31. Add, sub and mul take two previously defined value IDs. Store takes an output index 0–7 followed by a value ID and writes plane 32 + index. Stores form a terminal suffix. Repeated writes to the same plane are rejected. Maximum 64 IR operations, up to 28 live values, no spills. No arbitrary CUDA source, dynamic addressing, branching, reductions, FP16 or shared memory.
+
+## Design
+
+bootstrap.py compiles one synthetic seed per SM. It checks the expected native opcode layout and records code and metadata positions. The seed supplies the ELF container, five-instruction address prologue and independent 16-byte instruction templates. Only that seed is needed. The workload corpus never participates in stencil generation.
+
+spark.cpp parses the text, checks operands and computes last uses. A register bitmap assigns R4–R31. Arithmetic may reclaim a dying source for its destination. R0–R3 stay reserved. The emitter copies and patches native LDG.E, STG.E, FADD, negated-input FADD and FMUL instructions, relocates EXIT and the trailing self-branch, and fills unused slots with NOPs. It updates the exit metadata and register counts including the pre-Hopper section field. The static file size reflects the maximum capacity. The executed instruction stream varies in length.
+
+Loads overlap. All loads are emitted first when that fits in the 28 working registers, otherwise source order is kept. Each load signals one of dependency barriers 2–5, and only an instruction that touches the loaded register waits. With more than four outstanding loads the last barrier is shared, which ptxas also does. Arithmetic uses a fixed six-cycle stall, where ptxas goes as low as four cycles and interleaves independent work. Spark and ptxas both use 5,214 static slots through EXIT summed across the corpus, including the prologue. Slot count is not a timing prediction.
+
+sass.py holds a static model of the register timing. Assuming every load takes 500 cycles, the median corpus kernel takes 1.14 times the modelled cycles of the ptxas version (1.49 times at 100 cycles, 1.07 at 1000). The model ignores caches, bandwidth and contention between warps. Mean register count is 11.3, against 13.8 for ptxas. Hardware issue rules, control bits and resource metadata remain unverified on a device.
+
+## Reproduce the experiment
+
+Measured on Linux x86-64 AMD EPYC 9V74, GCC 14.2, Python 3.12.16, NumPy 2.3.5, ptxas and NVIDIA PTX Compiler 12.9.86, nvdisasm 12.9.88. Put the CUDA binaries on PATH. Set CUDA to the toolkit root and NVLIB to the actual static archive if needed. The examples assume installed headers in the toolkit include directory. Reproduction overwrites work/ and result CSV files. Use a fresh copy to preserve the original run.
+
+```sh
+python3 -m pip install numpy
+python3 bootstrap.py
+make spark nvbench CUDA=/usr/local/cuda NVLIB=/usr/local/cuda/lib64/libnvptxcompiler_static.a
+python3 test.py
+python3 bench.py
+python3 verify.py
+```
+
+The saved work tree includes all 48 IR inputs per target, PTX, native output (.native), ptxas (.ref), NVIDIA library (.lib), and disassembly. The .native files come from the current compiler and have no nvdisasm dumps yet. Use python3 verify.py --decode to check them without NVIDIA tools. That mode reads them with sass.py, after confirming sass.py reproduces the archived nvdisasm text of every .ref file. With nvdisasm installed, run python3 verify.py to dump and check everything fresh. --reuse-dumps then repeats the check from those dumps. test.py covers limits, error handling and random programs, and confirms that removing any needed barrier wait is detected. The supplied packs are tied to the pinned toolchain. Do not use other versions without auditing layouts.
+
+bench.py fixes seed 8271493 and generates 48 distinct expression DAGs after pack creation. The same 48 run on each target. There are 5–60 operations, 2–12 loads and 1–4 stores. Intermediate values can be reused, loads can occur after arithmetic, and sources may coincide. This is synthetic, template-held-out coverage. The same deterministic cases were used during development and final verification, not a blind test or a representative application workload.
+
+Each compiler receives one timed invocation per case per SM. In-process runs have one separate warm-up (warm rows). The measure is host wall clock for an in-memory program to an in-memory native image, excluding pack loading and file operations. Spark includes parsing, allocation, scheduling, copying and metadata updates. nvbench includes nvPTXCompilerCreate, Compile, result extraction and Destroy with -O3. NVIDIA receives pre-generated PTX. The CLI invokes ptxas -O3 with file I/O and process startup. These are different input languages and optimization budgets. The output of the NVIDIA library matched the CLI byte for byte on all 144 comparisons. The two NVIDIA measurements use the same compiler family. The benchmark runs backends sequentially and each p95 is across programs, not repeated timings of one program.
+
+These timings predate overlapped loads, which added roughly 0.07 µs per kernel in a local comparison on an Apple Silicon Mac. Rerun bench.py for current figures.
+
+| SM | Spark p50 / p95 µs | NVIDIA library p50 / p95 µs | ptxas CLI p50 / p95 µs |
+|---|---:|---:|---:|
+| 80 | 1.808 / 3.385 | 7527.715 / 9420.197 | 12959.469 / 20501.562 |
+| 89 | 1.347 / 2.995 | 7608.032 / 11111.425 | 12243.246 / 17295.156 |
+| 90 | 1.798 / 3.305 | 7819.400 / 15721.504 | 14795.560 / 19572.675 |
+
+results/times.csv has raw nanoseconds and sizes. results/verification.csv has per-case instruction slots, registers and outputs. The combined Spark p50 was 1.587 µs, nearest-rank p95 3.305 µs, maximum 3.946 µs. Use the numbers only for host compilation of these bounded kernels. Offline template extraction, process startup for the two embedded paths, driver loading, execution and synchronization are excluded.
+
+## What verification means
+
+verify.py checks the common address prologue against the reference, interprets the disassembled memory and arithmetic operations of each body using NumPy, and compares their output bits with a separate IR evaluator. It checks output plane selection, register bounds, exit metadata and Hopper SW_WAR preservation. All 144 cases agreed, 334,848 FP32 results per backend. The finite test uses 1,024 lanes of uniform values in [-0.12, 0.12] per input plane. The simulator assumes the common prologue computes base + 4 * threadIdx.x. sass.py separately checks stalls and load barriers against a model inferred from ptxas output. Neither simulates the real GPU pipeline, the driver or special floating-point modes. The IR test set does not cover all legal inputs.
+
+## Hardware test still required
+
+The CUDA driver test compiled to an object against CUDA 12.9 headers here. No local NVIDIA GPU or driver was available to link and execute it. On a matching GPU, rebuild the packs and regenerate benchmarks as above. Use only your own trusted binaries. With the driver library on the link path run the following in separate processes.
+
+```sh
+make gpucheck CUDA=/usr/local/cuda
+CUDA_MODULE_LOADING=EAGER CUDA_DISABLE_PTX_JIT=1 ./gpucheck > eager.csv
+CUDA_MODULE_LOADING=LAZY CUDA_DISABLE_PTX_JIT=1 ./gpucheck > lazy.csv
+```
+
+The test chooses the first visible SM80, SM89 or SM90 device, warms its context, alternates order, launches one block of 1024 threads and checks all 40 planes against ptxas output. The Spark total includes online compilation to first synchronized completion. The prebuilt reference total starts with a ready cubin. Initial transfers, result readback and unloading are outside total. Use only successful runs. This is a differential smoke test, not a throughput benchmark.

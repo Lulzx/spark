@@ -1,0 +1,5 @@
+load 19
+load 20
+mul 0 0
+store 6 2
+store 2 1

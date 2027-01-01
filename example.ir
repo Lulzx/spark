@@ -1,0 +1,9 @@
+load 0
+load 1
+load 2
+sub 0 1
+mul 3 3
+mul 1 2
+add 4 5
+store 0 6
+store 1 3

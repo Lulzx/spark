@@ -1,0 +1,22 @@
+.version 8.0
+.target sm_80
+.address_size 64
+.visible .entry kernel(.param .u64 data) {
+.reg .u64 ptr,ofs;
+.reg .u32 t;
+.reg .f32 v<64>;
+mov.u32 t,%tid.x;
+mul.wide.u32 ofs,t,4;
+ld.param.u64 ptr,[data];
+add.u64 ptr,ptr,ofs;
+ld.global.f32 v0,[ptr+110592];
+ld.global.f32 v1,[ptr+114688];
+ld.global.f32 v2,[ptr+4096];
+ld.global.f32 v3,[ptr+8192];
+add.rn.f32 v4,v2,v0;
+add.rn.f32 v5,v3,v1;
+st.global.f32 [ptr+147456],v0;
+st.global.f32 [ptr+151552],v5;
+st.global.f32 [ptr+155648],v4;
+ret;
+}

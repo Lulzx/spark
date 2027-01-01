@@ -1,0 +1,80 @@
+	.headerflags	@"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM89 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM89)"
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.kernel              --------------------------
+	.section	.text.kernel,"ax",@progbits
+	.sectioninfo	@"SHI_REGISTERS=18"
+	.align	128
+        .global         kernel
+        .type           kernel,@function
+        .size           kernel,(.L_x_1 - kernel)
+        .other          kernel,@"STO_CUDA_ENTRY STV_DEFAULT"
+kernel:
+.text.kernel:
+        /*0000*/                   MOV R1, c[0x0][0x28] ;
+        /*0010*/                   S2R R2, SR_TID.X ;
+        /*0020*/                   MOV R3, 0x4 ;
+        /*0030*/                   ULDC.64 UR4, c[0x0][0x118] ;
+        /*0040*/                   IMAD.WIDE.U32 R2, R2, R3, c[0x0][0x160] ;
+        /*0050*/                   LDG.E R7, [R2.64+0x13000] ;
+        /*0060*/                   LDG.E R8, [R2.64+0x2000] ;
+        /*0070*/                   LDG.E R6, [R2.64+0xd000] ;
+        /*0080*/                   LDG.E R0, [R2.64+0x18000] ;
+        /*0090*/                   LDG.E R4, [R2.64+0x10000] ;
+        /*00a0*/                   LDG.E R5, [R2.64+0x7000] ;
+        /*00b0*/                   LDG.E R10, [R2.64+0x1a000] ;
+        /*00c0*/                   LDG.E R9, [R2.64+0x1c000] ;
+        /*00d0*/                   LDG.E R15, [R2.64+0x1000] ;
+        /*00e0*/                   LDG.E R12, [R2.64+0x17000] ;
+        /*00f0*/                   FMUL R11, R7, R8 ;
+        /*0100*/                   FADD R13, R6, -R11 ;
+        /*0110*/                   FADD R0, R0, R7 ;
+        /*0120*/                   FMUL R13, R8, R13 ;
+        /*0130*/                   FADD R7, R0, -R11 ;
+        /*0140*/                   FADD R0, -R4.reuse, R13 ;
+        /*0150*/                   FMUL R4, R4, R5 ;
+        /*0160*/                   FADD R7, -R0, R7 ;
+        /*0170*/                   FADD R10, R11, -R10 ;
+        /*0180*/                   FADD R4, R9, R4 ;
+        /*0190*/                   FADD R11, R10, -R7 ;
+        /*01a0*/                   FMUL R4, R7, R4 ;
+        /*01b0*/                   FMUL R15, R8, R15 ;
+        /*01c0*/                   FADD R13, R4, -R11 ;
+        /*01d0*/                   FMUL R5, R5, R4 ;
+        /*01e0*/                   FMUL R4, R11, R11 ;
+        /*01f0*/                   FMUL R13, R0.reuse, R13 ;
+        /*0200*/                   FMUL R6, R0, R5 ;
+        /*0210*/                   FADD R5, R7, R7 ;
+        /*0220*/                   FMUL R13, R13, R13 ;
+        /*0230*/                   FADD R9, R9, -R6 ;
+        /*0240*/                   FMUL R6, R7, R6 ;
+        /*0250*/                   FADD R12, R13.reuse, -R12 ;
+        /*0260*/                   FADD R4, -R13, R4 ;
+        /*0270*/                   FADD R9, R9, -R6 ;
+        /*0280*/                   STG.E [R2.64+0x21000], R6 ;
+        /*0290*/                   FMUL R15, R15, R12 ;
+        /*02a0*/                   FMUL R9, R9, R4 ;
+        /*02b0*/                   FADD R8, -R12, R15 ;
+        /*02c0*/                   FADD R9, R0, R9 ;
+        /*02d0*/                   FADD R7, R7, R8 ;
+        /*02e0*/                   FMUL R8, R4, R5 ;
+        /*02f0*/                   FADD R7, -R4, R7 ;
+        /*0300*/                   FADD R9, R8, R9 ;
+        /*0310*/                   FADD R0, R0, R7 ;
+        /*0320*/                   FADD R9, R12, R9 ;
+        /*0330*/                   FADD R0, R5, R0 ;
+        /*0340*/                   FADD R9, R0, R9 ;
+        /*0350*/                   STG.E [R2.64+0x22000], R9 ;
+        /*0360*/                   EXIT ;
+.L_x_0:
+        /*0370*/                   BRA `(.L_x_0);
+        /*0380*/                   NOP;
+        /*0390*/                   NOP;
+        /*03a0*/                   NOP;
+        /*03b0*/                   NOP;
+        /*03c0*/                   NOP;
+        /*03d0*/                   NOP;
+        /*03e0*/                   NOP;
+        /*03f0*/                   NOP;
+.L_x_1:

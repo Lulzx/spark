@@ -1,0 +1,64 @@
+	.headerflags	@"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM89 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM89)"
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.kernel              --------------------------
+	.section	.text.kernel,"ax",@progbits
+	.sectioninfo	@"SHI_REGISTERS=16"
+	.align	128
+        .global         kernel
+        .type           kernel,@function
+        .size           kernel,(.L_x_1 - kernel)
+        .other          kernel,@"STO_CUDA_ENTRY STV_DEFAULT"
+kernel:
+.text.kernel:
+        /*0000*/                   MOV R1, c[0x0][0x28] ;
+        /*0010*/                   S2R R2, SR_TID.X ;
+        /*0020*/                   MOV R3, 0x4 ;
+        /*0030*/                   ULDC.64 UR4, c[0x0][0x118] ;
+        /*0040*/                   IMAD.WIDE.U32 R2, R2, R3, c[0x0][0x160] ;
+        /*0050*/                   LDG.E R5, [R2.64+0x8000] ;
+        /*0060*/                   LDG.E R8, [R2.64+0x4000] ;
+        /*0070*/                   LDG.E R4, [R2.64+0x1a000] ;
+        /*0080*/                   LDG.E R9, [R2.64+0x5000] ;
+        /*0090*/                   LDG.E R13, [R2.64+0xe000] ;
+        /*00a0*/                   LDG.E R7, [R2.64+0x1e000] ;
+        /*00b0*/                   LDG.E R6, [R2.64+0x10000] ;
+        /*00c0*/                   LDG.E R0, [R2.64+0x1b000] ;
+        /*00d0*/                   FADD R11, R5, R8 ;
+        /*00e0*/                   FMUL R8, R4, R11 ;
+        /*00f0*/                   FADD R8, -R9, R8 ;
+        /*0100*/                   FADD R13, R8, R13 ;
+        /*0110*/                   FADD R8, -R5, R7 ;
+        /*0120*/                   FMUL R5, R5, R13 ;
+        /*0130*/                   FADD R6, R6, -R7 ;
+        /*0140*/                   FMUL R5, R8, R5 ;
+        /*0150*/                   FADD R0, R0, -R9 ;
+        /*0160*/                   FADD R6, R6, -R13 ;
+        /*0170*/                   FADD R7, -R13, R5 ;
+        /*0180*/                   FADD R13, R4, R13 ;
+        /*0190*/                   FADD R9, R9, R0 ;
+        /*01a0*/                   FADD R5, R6, -R5 ;
+        /*01b0*/                   FADD R7, R8, R7 ;
+        /*01c0*/                   STG.E [R2.64+0x20000], R13 ;
+        /*01d0*/                   STG.E [R2.64+0x26000], R9 ;
+        /*01e0*/                   STG.E [R2.64+0x23000], R5 ;
+        /*01f0*/                   STG.E [R2.64+0x27000], R7 ;
+        /*0200*/                   EXIT ;
+.L_x_0:
+        /*0210*/                   BRA `(.L_x_0);
+        /*0220*/                   NOP;
+        /*0230*/                   NOP;
+        /*0240*/                   NOP;
+        /*0250*/                   NOP;
+        /*0260*/                   NOP;
+        /*0270*/                   NOP;
+        /*0280*/                   NOP;
+        /*0290*/                   NOP;
+        /*02a0*/                   NOP;
+        /*02b0*/                   NOP;
+        /*02c0*/                   NOP;
+        /*02d0*/                   NOP;
+        /*02e0*/                   NOP;
+        /*02f0*/                   NOP;
+.L_x_1:

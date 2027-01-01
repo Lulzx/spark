@@ -1,0 +1,45 @@
+load 4
+load 9
+load 2
+load 1
+load 7
+sub 2 2
+mul 5 0
+add 6 4
+sub 7 3
+sub 1 1
+sub 0 9
+load 24
+sub 3 11
+sub 9 12
+add 8 10
+mul 4 4
+sub 14 10
+add 15 12
+add 17 12
+add 13 18
+add 18 12
+load 26
+add 16 21
+add 20 22
+add 23 22
+sub 10 12
+mul 12 12
+add 22 22
+mul 26 19
+sub 24 24
+mul 27 25
+load 10
+mul 28 31
+sub 32 25
+sub 25 19
+sub 19 33
+mul 34 34
+mul 29 33
+add 33 33
+sub 36 37
+add 37 38
+add 40 35
+store 5 39
+store 6 41
+store 4 30

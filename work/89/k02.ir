@@ -1,0 +1,9 @@
+load 27
+load 28
+load 1
+load 2
+add 2 0
+add 3 1
+store 4 0
+store 5 5
+store 6 4

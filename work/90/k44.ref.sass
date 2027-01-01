@@ -1,0 +1,93 @@
+	.headerflags	@"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM90 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM90)"
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.kernel              --------------------------
+	.section	.text.kernel,"ax",@progbits
+	.align	128
+        .global         kernel
+        .type           kernel,@function
+        .size           kernel,(.L_x_1 - kernel)
+        .other          kernel,@"STO_CUDA_ENTRY STV_DEFAULT"
+kernel:
+.text.kernel:
+        /*0000*/                   LDC R1, c[0x0][0x28] ;
+        /*0010*/                   S2R R5, SR_TID.X ;
+        /*0020*/                   LDC.64 R2, c[0x0][0x210] ;
+        /*0030*/                   ULDC.64 UR4, c[0x0][0x208] ;
+        /*0040*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*0050*/                   LDG.E R6, desc[UR4][R2.64] ;
+        /*0060*/                   LDG.E R9, desc[UR4][R2.64+0x6000] ;
+        /*0070*/                   LDG.E R7, desc[UR4][R2.64+0xb000] ;
+        /*0080*/                   LDG.E R11, desc[UR4][R2.64+0xa000] ;
+        /*0090*/                   LDG.E R5, desc[UR4][R2.64+0x15000] ;
+        /*00a0*/                   LDG.E R10, desc[UR4][R2.64+0x9000] ;
+        /*00b0*/                   LDG.E R4, desc[UR4][R2.64+0x19000] ;
+        /*00c0*/                   LDG.E R0, desc[UR4][R2.64+0x7000] ;
+        /*00d0*/                   FMUL R8, R6, R6 ;
+        /*00e0*/                   FMUL R8, R8, R8 ;
+        /*00f0*/                   FMUL R6, R6, R9 ;
+        /*0100*/                   FADD R8, R8, R8 ;
+        /*0110*/                   FMUL R6, R7, R6 ;
+        /*0120*/                   FADD R8, R8, -R11 ;
+        /*0130*/                   FADD R6, -R7, R6 ;
+        /*0140*/                   FADD R5, R5, R5 ;
+        /*0150*/                   FMUL R6, R6, R8 ;
+        /*0160*/                   FMUL R5, R8, R5 ;
+        /*0170*/                   FMUL R9, R7.reuse, R6 ;
+        /*0180*/                   FMUL R7, R7, R8 ;
+        /*0190*/                   FADD R10, R5, -R10 ;
+        /*01a0*/                   FADD R6, -R8.reuse, R9 ;
+        /*01b0*/                   FADD R8, R8, -R8 ;
+        /*01c0*/                   FADD R7, R7, R6 ;
+        /*01d0*/                   FMUL R8, R8, R8 ;
+        /*01e0*/                   FADD R7, R7, R7 ;
+        /*01f0*/                   FMUL R7, R7, R10 ;
+        /*0200*/                   FMUL R6, R6, R7 ;
+        /*0210*/                   FADD R8, -R7.reuse, R8 ;
+        /*0220*/                   FADD R10, R10, R7 ;
+        /*0230*/                   FADD R5, R7.reuse, R6 ;
+        /*0240*/                   FADD R7, R7, R10 ;
+        /*0250*/                   FMUL R8, R5.reuse, R8 ;
+        /*0260*/                   FADD R4, R5, -R4 ;
+        /*0270*/                   FADD R6, R8, R10 ;
+        /*0280*/                   FADD R9, R6, R6 ;
+        /*0290*/                   FADD R8, R8, -R9.reuse ;
+        /*02a0*/                   FADD R9, R9, -R9 ;
+        /*02b0*/                   FADD R6, R7, R8 ;
+        /*02c0*/                   FMUL R4, R4, R8 ;
+        /*02d0*/                   FMUL R9, R9, R9 ;
+        /*02e0*/                   FADD R5, R6, -R6 ;
+        /*02f0*/                   FADD R9, R9, R9 ;
+        /*0300*/                   FMUL R5, R5, R0 ;
+        /*0310*/                   FADD R0, R4, R5 ;
+        /*0320*/                   FADD R4, R7, -R4 ;
+        /*0330*/                   FADD R0, R0, R0 ;
+        /*0340*/                   FADD R5, R4, R5 ;
+        /*0350*/                   FMUL R0, R0, R0 ;
+        /*0360*/                   FADD R0, R0, R9 ;
+        /*0370*/                   FADD R5, R0, R5 ;
+        /*0380*/                   STG.E desc[UR4][R2.64+0x20000], R5 ;
+        /*0390*/                   EXIT ;
+.L_x_0:
+        /*03a0*/                   BRA `(.L_x_0);
+        /*03b0*/                   NOP;
+        /*03c0*/                   NOP;
+        /*03d0*/                   NOP;
+        /*03e0*/                   NOP;
+        /*03f0*/                   NOP;
+        /*0400*/                   NOP;
+        /*0410*/                   NOP;
+        /*0420*/                   NOP;
+        /*0430*/                   NOP;
+        /*0440*/                   NOP;
+        /*0450*/                   NOP;
+        /*0460*/                   NOP;
+        /*0470*/                   NOP;
+.L_x_1:
+
+
+//--------------------- SYMBOLS --------------------------
+
+	.type		.nv.reservedSmem.offset0,@object
+	.size		.nv.reservedSmem.offset0,0x4

@@ -1,0 +1,53 @@
+	.headerflags	@"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM90 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM90)"
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.kernel              --------------------------
+	.section	.text.kernel,"ax",@progbits
+	.align	128
+        .global         kernel
+        .type           kernel,@function
+        .size           kernel,(.L_x_1 - kernel)
+        .other          kernel,@"STO_CUDA_ENTRY STV_DEFAULT"
+kernel:
+.text.kernel:
+        /*0000*/                   LDC R1, c[0x0][0x28] ;
+        /*0010*/                   S2R R5, SR_TID.X ;
+        /*0020*/                   LDC.64 R2, c[0x0][0x210] ;
+        /*0030*/                   ULDC.64 UR4, c[0x0][0x208] ;
+        /*0040*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*0050*/                   LDG.E R4, desc[UR4][R2.64+0x8000] ;
+        /*0060*/                   LDG.E R5, desc[UR4][R2.64+0xc000] ;
+        /*0070*/                   LDG.E R0, desc[UR4][R2.64+0x1a000] ;
+        /*0080*/                   FADD R5, -R4.reuse, R5 ;
+        /*0090*/                   FADD R4, R4, -R4 ;
+        /*00a0*/                   FMUL R5, R5, R5 ;
+        /*00b0*/                   FMUL R5, R0.reuse, R5 ;
+        /*00c0*/                   FADD R0, R0, -R0 ;
+        /*00d0*/                   FADD R5, R4, R5 ;
+        /*00e0*/                   FADD R5, R0, R5 ;
+        /*00f0*/                   STG.E desc[UR4][R2.64+0x20000], R5 ;
+        /*0100*/                   EXIT ;
+.L_x_0:
+        /*0110*/                   BRA `(.L_x_0);
+        /*0120*/                   NOP;
+        /*0130*/                   NOP;
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+        /*0180*/                   NOP;
+        /*0190*/                   NOP;
+        /*01a0*/                   NOP;
+        /*01b0*/                   NOP;
+        /*01c0*/                   NOP;
+        /*01d0*/                   NOP;
+        /*01e0*/                   NOP;
+        /*01f0*/                   NOP;
+.L_x_1:
+
+
+//--------------------- SYMBOLS --------------------------
+
+	.type		.nv.reservedSmem.offset0,@object
+	.size		.nv.reservedSmem.offset0,0x4

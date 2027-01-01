@@ -1,0 +1,38 @@
+.version 8.0
+.target sm_90
+.address_size 64
+.visible .entry kernel(.param .u64 data) {
+.reg .u64 ptr,ofs;
+.reg .u32 t;
+.reg .f32 v<64>;
+mov.u32 t,%tid.x;
+mul.wide.u32 ofs,t,4;
+ld.param.u64 ptr,[data];
+add.u64 ptr,ptr,ofs;
+ld.global.f32 v0,[ptr+53248];
+ld.global.f32 v1,[ptr+81920];
+ld.global.f32 v2,[ptr+102400];
+ld.global.f32 v3,[ptr+114688];
+ld.global.f32 v4,[ptr+12288];
+ld.global.f32 v5,[ptr+57344];
+sub.rn.f32 v6,v3,v0;
+sub.rn.f32 v7,v5,v6;
+mul.rn.f32 v8,v7,v2;
+mul.rn.f32 v9,v2,v0;
+sub.rn.f32 v10,v0,v0;
+add.rn.f32 v11,v4,v4;
+ld.global.f32 v12,[ptr+98304];
+sub.rn.f32 v13,v6,v12;
+mul.rn.f32 v14,v10,v9;
+add.rn.f32 v15,v9,v11;
+add.rn.f32 v16,v1,v1;
+add.rn.f32 v17,v11,v14;
+sub.rn.f32 v18,v13,v13;
+add.rn.f32 v19,v8,v15;
+add.rn.f32 v20,v17,v18;
+add.rn.f32 v21,v20,v19;
+st.global.f32 [ptr+155648],v14;
+st.global.f32 [ptr+147456],v16;
+st.global.f32 [ptr+139264],v21;
+ret;
+}
