@@ -80,12 +80,12 @@ Every line except `store` creates a value, numbered from 0. So `load 0` makes va
 
 | Operation | What it does |
 |---|---|
-| `load i` | Read input array `i` (0–31) |
+| `load i` | Read input array `i` |
 | `const x` | A number such as `1.5`, or raw bits such as `0x7f800000` |
 | `add a b` · `sub a b` · `mul a b` | Basic arithmetic |
 | `fma a b c` | `a × b + c`, rounded once |
 | `min a b` · `max a b` | If one side is NaN, returns the other |
-| `store i v` | Write value `v` to output array `i` (0–7) |
+| `store i v` | Write value `v` to output array `i` |
 
 Every operation rounds to 32-bit float on its own, and very small (subnormal) numbers are kept. Stores come last, and each output can be written once. Separate words with spaces or new lines. Comments aren't supported.
 
@@ -132,7 +132,7 @@ cuLaunchKernel(kernel, blocks, 1, 1, block, 1, 1, 0, stream, args, nullptr);
 - ✅ **Any length works.** Threads past the end stop before touching memory.
 - ✅ **In-place is fine.** An output can be the same array as an input.
 - ⚠️ **Partial overlap isn't.** Arrays that overlap at an offset give undefined results.
-- ⚠️ **Inputs are counted by highest number.** A program that loads only input 5 still takes pointers for inputs 0–5.
+- ⚠️ **Inputs and outputs are each counted by highest number.** A program that loads only input 5 still takes pointers for inputs 0–5. The combined maximum is 4,095 pointers, including gaps. Large argument lists require a driver that supports expanded kernel parameters.
 - ⚠️ **Keep `blocks × block` below 2³².**
 
 <details>
@@ -152,7 +152,7 @@ Loading a module usually takes longer than compiling one, so it pays to pack ker
 ls work/80/k*.ir | ./spark sm80.pack --link batch.cubin
 ```
 
-They are named `kernel_0000`, `kernel_0001` and so on, in input order. In an earlier test round, putting 16 kernels in a file cut load time per kernel to about a third.
+They are named `kernel_0000`, `kernel_0001` and so on, in input order. A file can contain up to 21,756 kernels. In an earlier test round, putting 16 kernels in a file cut load time per kernel to about a third.
 
 To write separate files from one process, send input and output path pairs to `./spark sm80.pack --batch -`. Paths can't contain spaces.
 
@@ -191,7 +191,7 @@ The first three run offline. The GPU check is separate: see [how to run it](docs
 
 ## 🚧 Limits
 
-- **Size:** up to 64 operations and 28 values in use at once. Larger programs are rejected.
+- **Size:** Code grows with the program, subject to memory and 32-bit instruction offsets. Spark can reschedule operations to reduce register use. It rejects schedules that still need more than 58 simultaneous values.
 - **Data:** 32-bit floats only.
 - **Shape:** each element is computed independently, with no branches, loops, reductions, shared memory or custom indexing.
 - **Input:** Spark's own small language only. It doesn't read CUDA C++ or PTX.

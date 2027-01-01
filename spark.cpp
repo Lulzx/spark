@@ -1,8 +1,9 @@
-// A bounded SSA -> SM80/89/90 native copy-and-patch compiler. C++17, little endian.
+// An SSA -> SM80/89/90 native copy-and-patch compiler. C++17, little endian.
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,8 +31,8 @@ static void save(const string& path,const Bytes& bytes){
 // imm is a load or store plane, or a constant's bits. src holds n value ids.
 struct Op{char kind; int n; unsigned imm; int src[3];};
 struct Program {
-    array<Op,64> ops{};
-    array<int,64> last{};
+    vector<Op> ops;
+    vector<int> last;
     int n=0,values=0;
     // With a leading "arrays" the kernel takes one pointer per plane and a count.
     bool arrays=false;
@@ -56,30 +57,32 @@ struct Program {
                 unsigned v=0;auto r=from_chars(w.data()+2,w.data()+w.size(),v,16);
                 check(r.ec==errc{} && r.ptr==w.data()+w.size(),"bad constant");return v;
             }
-            char text[64],*end;check(w.size()<sizeof text,"bad constant");
-            memcpy(text,w.data(),w.size());text[w.size()]=0;
+            string literal(w);char *text=literal.data(),*end;
             // strtof would also take hex floats, inf and nan. Those go through 0x bits.
             check(w.find_first_not_of("0123456789+-.eE")==w.npos,"bad constant");
             float f=strtof(text,&end);check(end==text+w.size()&&f-f==0,"bad constant");
             unsigned v;memcpy(&v,&f,4);return v;
         };
         auto use=[&](int id){check(id<values,"undefined SSA value");};
-        unsigned stores=0;
+        // Pointer arguments plus the count must fit in the CUDA parameter area.
+        constexpr unsigned maxPointers=(32764-4)/8;
+        vector<char> written(8);
+        bool stores=false;
         for(;;){
             auto op=word();if(op.empty())break;
-            if(op=="arrays"){check(!n&&!arrays,"arrays must come first");arrays=true;continue;}
-            check(n<64,"more than 64 operations");
+            if(op=="arrays"){check(!n&&!arrays,"arrays must come first");arrays=true;written.resize(maxPointers);continue;}
+            check(n<INT_MAX,"too many SSA indices");
             Op o{};
             auto sources=[&](char k,int count){
                 o.kind=k;o.n=count;for(int i=0;i<count;i++){o.src[i]=integer();use(o.src[i]);}
             };
             if(op=="store"){
                 o.imm=integer();
-                check(o.imm<8 && !(stores&(1u<<o.imm)),"invalid or duplicate output");
-                stores|=1u<<o.imm;sources('s',1);outputs=max(outputs,int(o.imm)+1);
+                check(o.imm<written.size() && !written[o.imm],"invalid or duplicate output");
+                written[o.imm]=1;stores=true;sources('s',1);outputs=max(outputs,int(o.imm)+1);
             }else{
                 check(!stores,"stores must be terminal");
-                if(op=="load"){o.kind='l';o.imm=integer();check(o.imm<32,"invalid input plane");inputs=max(inputs,int(o.imm)+1);}
+                if(op=="load"){o.kind='l';o.imm=integer();check(o.imm<(arrays?maxPointers:32),"invalid input plane");inputs=max(inputs,int(o.imm)+1);}
                 else if(op=="const"){o.kind='c';o.imm=constant();}
                 else if(op=="add")sources('+',2);
                 else if(op=="sub")sources('-',2);
@@ -90,11 +93,12 @@ struct Program {
                 else check(false,"unknown opcode");
                 values++;
             }
-            ops[n++]=o;
+            ops.push_back(o);n++;
         }
         check(stores,"missing store");
+        check(!arrays||unsigned(inputs+outputs)<=maxPointers,"too many pointer arguments");
         // Drop operations no store depends on. An unused load costs a trip to memory.
-        bool live[64]={};int to[64],m=0;
+        vector<char> live(n);vector<int> to(n);int m=0;last.resize(n);
         for(int i=n;i--;){
             live[i]|=ops[i].kind=='s';
             if(live[i])for(int j=0;j<ops[i].n;j++)live[ops[i].src[j]]=true;
@@ -104,22 +108,52 @@ struct Program {
             for(int j=0;j<o.n;j++){o.src[j]=to[o.src[j]];last[o.src[j]]=m;}
             to[i]=m;ops[m++]=o;
         }
-        n=m;
+        n=m;ops.resize(n);
     }
-    // Would emitting every load first stay within the 28 working registers?
-    // Nothing but loads moves, so last[] is valid for either order.
-    bool loadsFirstFits()const{
-        int live=0,peak=0;
-        for(bool loads:{true,false})for(int i=0;i<n;i++){
-            auto& o=ops[i];
-            if((o.kind=='l')!=loads||o.kind=='s')continue;
-            for(int j=0;j<o.n;j++){
-                bool repeated=false;for(int q=0;q<j;q++)repeated|=o.src[q]==o.src[j];
-                live-=!repeated&&last[o.src[j]]==i;
+    // Keep the fast load-first schedule for small kernels. If source order
+    // also runs out of registers, visit each output's dependencies in postorder.
+    // Delay stores until all loads have issued to preserve in-place operation.
+    vector<int> schedule()const{
+        vector<int> order;order.reserve(n);
+        for(bool loads:{true,false})for(int i=0;i<n;i++)
+            if((ops[i].kind=='l')==loads)order.push_back(i);
+        auto fits=[&](int budget){
+            int live=0;
+            for(int i:order){
+                auto& o=ops[i];
+                if(o.kind=='s')break;
+                for(int j=0;j<o.n;j++){
+                    bool repeated=false;for(int q=0;q<j;q++)repeated|=o.src[q]==o.src[j];
+                    live-=!repeated&&last[o.src[j]]==i;
+                }
+                if(++live>budget)return false;
             }
-            peak=max(peak,++live);
+            return true;
+        };
+        if(fits(28))return order;
+        for(int i=0;i<n;i++)order[i]=i;
+        if(fits(58))return order;
+        order.clear();
+        vector<char> seen(n);
+        vector<int> stack,pending;
+        auto loads=count_if(ops.begin(),ops.end(),[](auto& o){return o.kind=='l';});
+        for(int root=0;root<n;root++)if(ops[root].kind=='s'){
+            stack.push_back(ops[root].src[0]);
+            while(!stack.empty()){
+                int i=stack.back();stack.pop_back();
+                if(i<0){order.push_back(~i);continue;}
+                if(seen[i])continue;
+                if(ops[i].kind=='l')loads--;
+                seen[i]=1;stack.push_back(~i);
+                for(int j=ops[i].n;j--;)stack.push_back(ops[i].src[j]);
+            }
+            pending.push_back(root);
+            if(!loads){
+                order.insert(order.end(),pending.begin(),pending.end());
+                pending.clear();
+            }
         }
-        return peak<=28;
+        return order;
     }
 };
 
@@ -133,7 +167,6 @@ struct Pack {
     Bytes base;
     enum{FFMA,MIN,MAX,MOV,TID,CTAID,EXITP,DESC,INDEX,BOUND,WIDE,LDC,ULDC,EXTRAS};
     unsigned char extra[EXTRAS][16];
-    static constexpr unsigned CAPACITY=256; // slots, enough for 64 operations in either ABI
     // Seed sections that link() repeats per kernel, and the fields it patches in them.
     Bytes frame,info,kernelInfo,callgraph,action;
     size_t constSize=0,frameExit=0,infoConst=0,infoExit=0;
@@ -174,12 +207,17 @@ struct Pack {
         }
         throw runtime_error("seed lacks "+name);
     }
-    // Emit prologue, body, EXIT and the trailing self-branch at text, which has room
-    // for CAPACITY slots. Returns the slot of EXIT and fills in everything but the text.
-    int emitBody(const Program& p,unsigned char* text,Body& meta)const{
+    Body emitBody(const Program& p)const{
+        Body meta;
+        // Reserve before emission so pointers used to shorten stalls stay valid.
+        size_t slots=8+2+15+p.ops.size();
+        if(p.arrays)for(auto& o:p.ops)if(o.kind=='l'||o.kind=='s')slots+=sm>=90?2:1;
+        check(slots<=UINT32_MAX/16,"kernel exceeds 32-bit instruction offsets");
+        meta.text.resize(slots*16);
+        auto text=meta.text.data();
         int pc=0;
         auto emit=[&](int stencil){
-            check(unsigned(pc)<CAPACITY,"text capacity"); auto d=text+16*pc++;
+            auto d=text+16ull*pc++;
             memcpy(d,base.data()+start+16*stencil,16);return d;
         };
         const bool hopper=sm>=90;
@@ -203,29 +241,28 @@ struct Pack {
             d=make(BOUND,13);d[3]=0;if(hopper)d[4]=7;else constant(d,count);
             meta.firstExit=16*pc;make(EXITP,5);
         }
-        unsigned freeMask=0xfffffff0u; // R0..3 reserved, R2:R3 holds the address
-        int reg[64]={}, count=6; // the prologue uses up to R5
+        // Leave two registers for the hardware within a 64-register launch budget.
+        using Mask=unsigned long long;
+        Mask freeMask=(1ull<<62)-16; // R0..3 reserved, R2:R3 holds the address
+        vector<int> reg(p.n);int count=6; // the prologue uses up to R5
         // Loads overlap. Each one signals a dependency barrier (2..5, as ptxas does)
         // and only an instruction touching its register waits. pend[b] holds the
         // registers still owed by barrier 2+b. Barriers count, so loads may share one.
-        unsigned pend[4]={};
+        Mask pend[4]={};
         // Memory instructions read their registers late. In the arrays ABI each signals
         // barrier 0 once it has, and whoever overwrites one of those registers waits.
-        unsigned unread=0;
-        auto drain=[&](unsigned char* d,unsigned reads,unsigned writes){
-            if(unread&writes){d[14]|=1u<<4;unread=0;}
+        Mask unread=0;
+        auto drain=[&](unsigned char* d,Mask reads,Mask writes){
+            if(unread&writes){d[14]|=1ull<<4;unread=0;}
             for(int b=0;b<4;b++)if(pend[b]&(reads|writes)){
-                unsigned bit=1u<<(6+b); // wait mask starts at bit 116, d[14] bit 4
+                unsigned bit=1ull<<(6+b); // wait mask starts at bit 116, d[14] bit 4
                 d[14]|=bit;d[15]|=bit>>8;pend[b]=0;
             }
         };
-        // Loads read planes no store can write, so they may all start up front.
-        int order[64],m=0;
-        if(p.loadsFirstFits()){
-            for(int i=0;i<p.n;i++)if(p.ops[i].kind=='l')order[m++]=i;
-            for(int i=0;i<p.n;i++)if(p.ops[i].kind!='l')order[m++]=i;
-        }else for(;m<p.n;m++)order[m]=m;
-        auto signal=[&](unsigned regs){ // the barrier for a load that will fill regs
+        auto order=p.schedule();
+        vector<int> lastUse(p.n);
+        for(int i:order)for(int j=0;j<p.ops[i].n;j++)lastUse[p.ops[i].src[j]]=i;
+        auto signal=[&](Mask regs){ // the barrier for a load that will fill regs
             int b=0;while(b<3&&pend[b])b++;
             pend[b]|=regs;return 2+b;
         };
@@ -234,27 +271,27 @@ struct Pack {
         // R2:R3 serves one access at a time.
         auto run=[&](int at){
             const char k=p.ops[order[at]].kind;
-            int pair[64],g=0;
-            for(;at+g<p.n&&p.ops[order[at+g]].kind==k;g++){
-                unsigned idle=freeMask&~(unread|pend[0]|pend[1]|pend[2]|pend[3]);
-                idle&=idle>>1&0x55555555u;
+            int pair[14],g=0;
+            for(;g<14&&at+g<p.n&&p.ops[order[at+g]].kind==k;g++){
+                Mask idle=freeMask&~(unread|pend[0]|pend[1]|pend[2]|pend[3]);
+                idle&=idle>>1&0x5555555555555555ull;
                 if(!idle)break;
-                pair[g]=__builtin_ctz(idle);freeMask&=~(3u<<pair[g]);count=max(count,pair[g]+2);
+                pair[g]=__builtin_ctzll(idle);freeMask&=~(3ull<<pair[g]);count=max(count,pair[g]+2);
             }
             if(!g){pair[0]=2;g=1;}
             // An output may be the same array as an input, so finish every load first.
-            const unsigned before=k=='s'?~0u:0;
+            const Mask before=k=='s'?~0ull:0;
             auto parameter=[&](int j){
                 auto& o=p.ops[order[at+j]];return parameters+8*(o.imm+(k=='s'?p.inputs:0));
             };
             if(hopper)for(int j=0;j<g;j++){
                 auto d=make(LDC,j==g-1?4:2,1);d[2]=pair[j];constant(d,parameter(j));
-                drain(d,before,3u<<pair[j]);
+                drain(d,before,3ull<<pair[j]);
             }
             for(int j=0;j<g;j++){
                 auto d=make(WIDE,j==g-1?6:2,7,7,hopper&&!j?2:0);d[2]=pair[j];d[3]=0;
                 if(hopper)d[8]=pair[j];
-                else{d[8]=1;constant(d,parameter(j));drain(d,before,3u<<pair[j]);}
+                else{d[8]=1;constant(d,parameter(j));drain(d,before,3ull<<pair[j]);}
             }
             for(int j=0;j<g;j++){
                 const int i=order[at+j];auto& o=p.ops[i];
@@ -262,43 +299,44 @@ struct Pack {
                 if(k=='l'){
                     int dst=pair[j];
                     if(dst==2){
-                        check(freeMask!=0,"register pressure exceeds 28 live values");
-                        unsigned idle=freeMask&~(unread|pend[0]|pend[1]|pend[2]|pend[3]);
-                        dst=__builtin_ctz(idle?idle:freeMask);freeMask&=~(1u<<dst);
+                        check(freeMask!=0,"register pressure exceeds 58 live values");
+                        Mask idle=freeMask&~(unread|pend[0]|pend[1]|pend[2]|pend[3]);
+                        dst=__builtin_ctzll(idle?idle:freeMask);freeMask&=~(1ull<<dst);
                         count=max(count,dst+1);
                     }
                     d[2]=dst;reg[i]=dst;
-                    schedule(d,4,7,0,0);drain(d,0,1u<<dst);
-                    unsigned bar=signal(1u<<dst)<<6;d[13]=(d[13]&0x3f)|(bar&0xc0);d[14]=(d[14]&0xfe)|(bar>>8);
-                    unread|=3u<<pair[j];
+                    schedule(d,4,7,0,0);drain(d,0,1ull<<dst);
+                    unsigned bar=signal(1ull<<dst)<<6;d[13]=(d[13]&0x3f)|(bar&0xc0);d[14]=(d[14]&0xfe)|(bar>>8);
+                    unread|=3ull<<pair[j];
                 }else{
                     d[4]=reg[o.src[0]];schedule(d,4,7,0,0);
-                    unread|=3u<<pair[j]|1u<<d[4];
+                    unread|=3ull<<pair[j]|1ull<<d[4];
+                    if(lastUse[o.src[0]]==i)freeMask|=1ull<<d[4];
                 }
             }
-            for(int j=0;j<g;j++)if(pair[j]!=2)freeMask|=(k=='l'?2u:3u)<<pair[j];
+            for(int j=0;j<g;j++)if(pair[j]!=2)freeMask|=(k=='l'?2ull:3ull)<<pair[j];
             return g;
         };
         // Arithmetic has a fixed latency: four cycles to a reader in the same unit, five to
         // one in another. Each instruction is emitted with six, and the next arithmetic
         // instruction shortens that to what its own operands need.
         enum{FP,OTHER};
-        unsigned char* last=nullptr;int lastUnit=FP,clock=0,ready[2][32]={};
+        unsigned char* last=nullptr;int lastUnit=FP,clock=0,ready[2][64]={};
         for(int at=0;at<p.n;at++){
             const int i=order[at];
             if(p.ops[i].kind=='l'||p.ops[i].kind=='s')last=nullptr;
             if(p.arrays&&(p.ops[i].kind=='l'||p.ops[i].kind=='s')){at+=run(at)-1;continue;}
             auto& o=p.ops[i];const char k=o.kind;
-            int from[3];unsigned reads=0,writes=0;
-            for(int j=0;j<o.n;j++){from[j]=reg[o.src[j]];reads|=1u<<from[j];}
+            int from[3];Mask reads=0,writes=0;
+            for(int j=0;j<o.n;j++){from[j]=reg[o.src[j]];reads|=1ull<<from[j];}
             // Retire the inputs after capturing their physical names. An FP32
             // instruction can write one of its own sources on its last use.
-            if(k!='s')for(int j=0;j<o.n;j++)if(p.last[o.src[j]]==i)freeMask|=1u<<from[j];
+            if(k!='s')for(int j=0;j<o.n;j++)if(lastUse[o.src[j]]==i)freeMask|=1ull<<from[j];
             int dst=0;
             if(k!='s'){
-                check(freeMask!=0,"register pressure exceeds 28 live values");
-                dst=__builtin_ctz(freeMask);freeMask&=~(1u<<dst);reg[i]=dst;
-                count=max(count,dst+1);writes=1u<<dst;
+                check(freeMask!=0,"register pressure exceeds 58 live values");
+                dst=__builtin_ctzll(freeMask);freeMask&=~(1ull<<dst);reg[i]=dst;
+                count=max(count,dst+1);writes=1ull<<dst;
             }
             auto d=emit(k=='l'?5:k=='s'?137:k=='*'?135:k=='-'?136:7);
             if(k=='f'||k=='m'||k=='M'||k=='c')memcpy(d,extra[k=='f'?0:k=='m'?1:k=='M'?2:3],16);
@@ -315,7 +353,7 @@ struct Pack {
                 const int unit=k=='m'||k=='M'||k=='c'?OTHER:FP;
                 if(last){
                     int gap=sm>80&&unit==FP&&lastUnit==FP?1:2; // closest ptxas issues them
-                    for(unsigned m=reads|writes;m;m&=m-1)gap=max(gap,ready[unit][__builtin_ctz(m)]-clock);
+                    for(Mask m=reads|writes;m;m&=m-1)gap=max(gap,ready[unit][__builtin_ctzll(m)]-clock);
                     last[13]=(last[13]&~0x3e)|gap<<1|(gap<3)<<5; // the top bit is a hint ptxas gives for short waits
                     clock+=gap;
                 }else{clock=0;memset(ready,0,sizeof ready);} // six cycles cover every result so far
@@ -325,7 +363,7 @@ struct Pack {
             // Sources need their data.
             drain(d,reads,writes);
             if(k=='l'){
-                unsigned bar=signal(1u<<dst)<<6; // write barrier index, bits 110..112
+                unsigned bar=signal(1ull<<dst)<<6; // write barrier index, bits 110..112
                 d[13]=(d[13]&0x3f)|(bar&0xc0);d[14]=(d[14]&0xfe)|(bar>>8);
             }
         }
@@ -334,7 +372,10 @@ struct Pack {
         // The hardware keeps two registers of the allocation for itself. ptxas always
         // declares them, and without them the top registers are illegal to touch.
         meta.regs=count+2;meta.exit=16*(pc-2);
-        return pc-2;
+        int end=(pc+15)&~7; // at least eight NOPs, aligned to 128 bytes
+        nops(text,pc,end);
+        meta.text.resize(16ull*end);
+        return meta;
     }
     static void schedule(unsigned char* d,unsigned stall,unsigned write,unsigned read,unsigned wait){
         // The bit after the stall count is a scheduling hint. Together with a stall over
@@ -344,34 +385,29 @@ struct Pack {
         w=(w&0x1ff)|(stall|brief<<4|write<<5|read<<8|wait<<11)<<9;memcpy(d+12,&w,4);
     }
     void nops(unsigned char* text,int from,int to)const{
-        for(;from<to;from++)memcpy(text+16*from,base.data()+start+16*140,16);
+        for(;from<to;from++)memcpy(text+16ull*from,base.data()+start+16*140,16);
     }
-    // One kernel. In the fixed-plane ABI it is named "kernel" and uses the seed's own
-    // fixed-size container. An arrays kernel is linked like a batch, as kernel_0000.
+    // Reuse the seed for small fixed-plane kernels. Larger ones retain the
+    // same symbol when linked. Arrays kernels use the batch name kernel_0000.
     Bytes compile(string_view src)const{
         Program p(src);
-        if(p.arrays)return compile(vector<string_view>{src});
-        Bytes out=base;Body meta;unsigned char text[16*CAPACITY];
-        int exit=emitBody(p,text,meta);const unsigned regs=meta.regs;
-        check(unsigned(exit)+2<=slots,"text capacity");
-        memcpy(out.data()+start,text,16*(exit+2));
-        nops(out.data()+start,exit+2,slots);
-        unsigned exitOffset=16*exit;
-        memcpy(out.data()+exitPos,&exitOffset,4);
-        out[regA]=out[regB]=regs;
+        Body meta=emitBody(p);
+        if(p.arrays||meta.text.size()>16*slots){
+            vector<Body> bodies;
+            bodies.push_back(std::move(meta));
+            return link(bodies,!p.arrays);
+        }
+        Bytes out=base;
+        memcpy(out.data()+start,meta.text.data(),meta.text.size());
+        nops(out.data()+start,meta.text.size()/16,slots);
+        memcpy(out.data()+exitPos,&meta.exit,4);
+        out[regA]=out[regB]=meta.regs;
         return out;
     }
     // Many kernels in one cubin, named kernel_0000, kernel_0001, ... in input order.
     Bytes compile(const vector<string_view>& sources)const{
         vector<Body> bodies;bodies.reserve(sources.size());
-        vector<unsigned char> text(16*CAPACITY);
-        for(auto src:sources){
-            Body meta;int exit=emitBody(Program(src),text.data(),meta);
-            int end=(exit+2+8+7)&~7; // ptxas leaves at least 8 NOPs, then aligns to 128 bytes
-            check(unsigned(end)<=CAPACITY,"text capacity");
-            nops(text.data(),exit+2,end);
-            meta.text.assign(text.begin(),text.begin()+16*end);bodies.push_back(std::move(meta));
-        }
+        for(auto src:sources)bodies.push_back(emitBody(Program(src)));
         return link(bodies);
     }
     // .nv.info.KERNEL for the arrays ABI, in the attribute order ptxas uses.
@@ -395,9 +431,10 @@ struct Pack {
     }
     // Build the container ptxas would: given ptxas's own instructions this returns
     // ptxas's file byte for byte (linkcheck.cpp), including its reversed kernel order.
-    Bytes link(const vector<Body>& bodies)const{
+    Bytes link(const vector<Body>& bodies,bool single=false)const{
         const unsigned n=bodies.size();const bool hopper=sm>=90;
-        check(n>=1&&n<=9999,"a cubin holds 1 to 9999 kernels");
+        // ELF reserves section indices from SHN_LORESERVE (0xff00) upward.
+        check(!bodies.empty()&&bodies.size()<=(0xfeff-9)/3,"invalid cubin section count");
         // Section and symbol numbering. p counts kernels in file order.
         const unsigned graphS=6+n,relS=hopper?7+n:8+n,textS=hopper?8+n:9+2*n,
                        sharedS=8+2*n,constS=hopper?9+2*n:9+n,sections=9+3*n;
@@ -420,10 +457,11 @@ struct Pack {
         // String tables. Both list every name ptxas considers, used or not.
         size_t table=0;
         auto str=[&](const char* s){uint32_t at=out.size()-table;raw(s,strlen(s)+1);return at;};
-        vector<array<char,12>> names(n);
-        for(unsigned p=0;p<n;p++)snprintf(names[p].data(),12,"kernel_%04u",(n-1-p)%10000);
+        vector<array<char,13>> names(n);
+        for(unsigned p=0;p<n;p++)snprintf(names[p].data(),names[p].size(),"kernel_%04u",n-1-p);
+        if(single)names[0][6]=0;
         auto of=[&](const char* prefix,unsigned p){
-            uint32_t at=out.size()-table;raw(prefix,strlen(prefix));raw(names[p].data(),12);return at;
+            uint32_t at=out.size()-table;raw(prefix,strlen(prefix));raw(names[p].data(),strlen(names[p].data())+1);return at;
         };
         auto open=[&](unsigned i,uint32_t type,uint64_t flags,uint64_t a,uint32_t link,uint32_t info,uint64_t entry){
             align(a);auto& h=sh[i];h.type=type;h.flags=flags;h.offset=out.size();h.link=link;h.info=info;h.align=a;h.entry=entry;
@@ -570,7 +608,6 @@ int main(int argc,char**argv)try{
     Pack pack(argv[1]);
     auto one=[&](string in,string out,int reps){
         auto input=readFile(in);string src(input.begin(),input.end());Bytes image;
-        check(reps>=1&&reps<=10000,"invalid repetition count");
         for(int i=0;i<reps;i++){
             auto t=Clock::now();
 #ifdef NVPTX
@@ -585,13 +622,17 @@ int main(int argc,char**argv)try{
         }
         save(out,image);
     };
-    int reps=argc==5?stoi(argv[4]):1;
+    int reps=1;
+    if(argc==5){
+        auto end=argv[4]+strlen(argv[4]);
+        auto r=from_chars(argv[4],end,reps);
+        check(r.ec==errc{}&&r.ptr==end&&reps>=1,"invalid repetition count");
+    }
 #ifndef NVPTX
     if(string(argv[2])=="--link"){
         vector<string> texts;string path;
         while(cin>>path){auto b=readFile(path);texts.emplace_back(b.begin(),b.end());}
         vector<string_view> sources(texts.begin(),texts.end());Bytes image;
-        check(reps>=1&&reps<=10000,"invalid repetition count");
         for(int i=0;i<reps;i++){
             auto t=Clock::now();
             auto b=pack.compile(sources);

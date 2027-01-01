@@ -6,9 +6,9 @@ import bootstrap, random, sass
 targets=[int(x) for x in sys.argv[1:]] or [80,89,90]   # python3 test.py 80 runs one target
 def stress(n):
     return ''.join(f'load {i}\n' for i in range(n))+''.join(f'add {0 if i==1 else n+i-2} {i}\n' for i in range(1,n))+f'store 0 {n*2-2}'
-bad=['','load 0','load 32 store 0 0','load -1 store 0 0','load 0 store 8 0','load 0 store 0 1','mul 0 0 store 0 0','load 0 store 0 0 store 0 0','load 0 store 1 0 load 1','load 0 div 0 0 store 0 1',stress(29),'load 0 '*64+'store 0 1',
+bad=['','load 0','load 32 store 0 0','load -1 store 0 0','load 0 store 8 0','load 0 store 0 1','mul 0 0 store 0 0','load 0 store 0 0 store 0 0','load 0 store 1 0 load 1','load 0 div 0 0 store 0 1','arrays load 4094 store 0 0','arrays const 1 store 4095 0',
      'const','const x store 0 0','const 1e99 store 0 0','const inf store 0 0','const 0x1p3 store 0 0','const 0x123456789 store 0 0','load 0 fma 0 0 store 0 1','load 0 min 0 1 store 0 1','arrays','load 0 arrays store 0 0','arrays arrays load 0 store 0 0']
-good=[('load 31 store 7 0',8),(stress(28),34),('load 0 '*63+'store 0 62',8),('load 0 load 1 const 1.5 const -2e-3 const 0x7fc00000 fma 0 2 3 min 5 1 max 6 4 store 0 7',11),('load 1\n'+''.join(f'add {i} {i}\n' for i in range(62))+'store 7 62',8)]
+good=[(stress(29),35),('load 0 '*64+'store 0 1',8),('load 31 store 7 0',8),(stress(28),34),('load 0 '*63+'store 0 62',8),('load 0 load 1 const 1.5 const -2e-3 const 0x7fc00000 fma 0 2 3 min 5 1 max 6 4 store 0 7',11),('load 1\n'+''.join(f'add {i} {i}\n' for i in range(62))+'store 7 62',8)]
 def fuzz(rng):
     """Random legal program, with late loads, high pressure and now and then unused values."""
     ops=[];n=0;unused=[];late=rng.random();reach=rng.choice([3,12,64])
@@ -51,6 +51,15 @@ with TemporaryDirectory() as d:
             path.write_text(src);assert run(['./spark',f'sm{sm}.pack',path,out],capture_output=True).returncode==0
             made.append(out.read_bytes())
         assert made[0]==made[1]
+        chain='load 0\n'+''.join(f'add {i} {i}\n' for i in range(4096))+'store 0 4096\n'
+        for src in [chain,'arrays\n'+chain,'arrays\n'+stress(58),'arrays\n'+stress(512),
+                    stress(512).replace('load ', 'const '),
+                    'arrays\nload 4093\nstore 0 0\n',
+                    'arrays\n'+''.join(f'const {i}\n' for i in range(100))+''.join(f'store {i} {i}\n' for i in range(100)),
+                    'arrays\nconst 1\n'+''.join(f'store {i} 0\n' for i in range(100))]:
+            path.write_text(src)
+            run(['./spark',f'sm{sm}.pack',path,out,'2'],check=True,capture_output=True)
+            checked(src,out.read_bytes(),sm,'kernel_0000' if src.startswith('arrays') else 'kernel')
     print(f'PASS: {len(good)*len(targets)} valid and {len(bad)*len(targets)} invalid boundary cases')
     rng=random.Random(5);ran=rejected=caught=linked=tight_waits=0;peak=0
     for sm in targets:
@@ -97,6 +106,9 @@ with TemporaryDirectory() as d:
             assert regs[24*j+8]==bootstrap.section(one,'.nv.info')[2][8]
             local=bootstrap.section(image,'.nv.info.'+name)[2];at=local.index(bytes.fromhex('041c0800' if arrays else '041c0400'))+(8 if arrays else 4)
             assert int.from_bytes(local[at:at+4],'little')==16*(len(ins)+(0 if arrays else sass.BODY)-1)
+        assert link([paths[0]]*10001).returncode==0
+        large=out.read_bytes()
+        for j in (0,9999,10000):checked(programs[0],large,sm,f'kernel_{j:04}')
         assert link([]).returncode==1
         path.write_text(bad[2]);assert link([paths[0],path]).returncode==1
         linked+=len(paths)

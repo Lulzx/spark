@@ -13,23 +13,24 @@ static double delta(Clock::time_point a, Clock::time_point b){
     return chrono::duration<double,micro>(b-a).count();
 }
 // The IR's meaning, computed on the CPU for every element.
-// data holds 32 input planes and then 8 output planes of n elements.
+// Array arguments are packed in order. The fixed layout reserves 32 input planes.
 static void evaluate(const Program& p,vector<float>& data,size_t n=1024){
-    vector<vector<float>> v(p.n,vector<float>(n));
-    for(int i=0;i<p.n;i++){
-        auto& o=p.ops[i];const char k=o.kind;const int a=k=='l'||k=='s'?o.imm:o.src[0],b=k=='s'?o.src[0]:o.src[1];
-        float constant;memcpy(&constant,&o.imm,4);
-        for(size_t t=0;t<n;t++){
-            if(k=='l')v[i][t]=data[a*n+t];
-            else if(k=='s')data[(32+a)*n+t]=v[b][t];
-            else if(k=='c')v[i][t]=constant;
-            else if(k=='f')v[i][t]=fmaf(v[a][t],v[b][t],v[o.src[2]][t]);
+    vector<float> v(p.n);
+    int outputBase=p.arrays?p.inputs:32;
+    for(size_t t=0;t<n;t++){
+        for(int i=0;i<p.n;i++){
+            auto& o=p.ops[i];const char k=o.kind;const int a=k=='l'||k=='s'?o.imm:o.src[0],b=k=='s'?o.src[0]:o.src[1];
+            float constant;memcpy(&constant,&o.imm,4);
+            if(k=='l')v[i]=data[a*n+t];
+            else if(k=='s')data[(outputBase+a)*n+t]=v[b];
+            else if(k=='c')v[i]=constant;
+            else if(k=='f')v[i]=fmaf(v[a],v[b],v[o.src[2]]);
             else if(k=='m'||k=='M'){ // the number if one side is NaN, and -0 < +0
-                float x=v[a][t],y=v[b][t];
+                float x=v[a],y=v[b];
                 bool first=isnan(y)||(!isnan(x)&&(x==y?signbit(x)==(k=='m'):(x<y)==(k=='m')));
-                v[i][t]=first?x:y;
+                v[i]=first?x:y;
             }
-            else v[i][t]=k=='+'?v[a][t]+v[b][t]:k=='-'?v[a][t]-v[b][t]:v[a][t]*v[b][t];
+            else v[i]=k=='+'?v[a]+v[b]:k=='-'?v[a]-v[b]:v[a]*v[b];
         }
     }
 }
@@ -40,14 +41,13 @@ static bool same(float a,float b){return !memcmp(&a,&b,4)||(isnan(a)&&isnan(b));
 static bool checkArrays(CUfunction f,CUstream stream,const Program& p,size_t n,unsigned block,bool inPlace){
     constexpr size_t guard=512;
     const int arrays=p.inputs+p.outputs;
-    vector<float> data(40*n);mt19937 rng(n);
+    vector<float> data(arrays*n);mt19937 rng(n);
     for(auto& v:data)v=uniform_real_distribution<float>(-2,2)(rng);
     vector<float> want=data;evaluate(p,want,n);
     vector<CUdeviceptr> ptr(arrays);vector<void*> args;
     for(int i=0;i<arrays;i++){
         cu(cuMemAlloc(&ptr[i],(n+guard)*4));cu(cuMemsetD32(ptr[i],0x7f123456,n+guard));
-        int plane=i<p.inputs?i:32+i-p.inputs;
-        cu(cuMemcpyHtoD(ptr[i],&data[plane*n],n*4));
+        cu(cuMemcpyHtoD(ptr[i],&data[i*n],n*4));
     }
     cu(cuCtxSynchronize());
     vector<CUdeviceptr> used=ptr;
@@ -57,7 +57,7 @@ static bool checkArrays(CUfunction f,CUstream stream,const Program& p,size_t n,u
             if(o.kind=='l'&&in<0)in=o.imm;
             if(o.kind=='s'&&out<0)out=o.imm;
         }
-        used[p.inputs+out]=used[in];
+        if(in>=0)used[p.inputs+out]=used[in];
     }
     unsigned count=n;for(auto& x:used)args.push_back(&x);
     args.push_back(&count);
@@ -66,7 +66,7 @@ static bool checkArrays(CUfunction f,CUstream stream,const Program& p,size_t n,u
     bool good=true;vector<float> got(n+guard);
     for(int o=0;o<p.outputs&&good;o++){
         cu(cuMemcpyDtoH(got.data(),used[p.inputs+o],(n+guard)*4));
-        for(size_t j=0;j<n&&good;j++)good=same(want[(32+o)*n+j],got[j]);
+        for(size_t j=0;j<n&&good;j++)good=same(want[(p.inputs+o)*n+j],got[j]);
         for(size_t j=n;j<n+guard&&good;j++){unsigned u;memcpy(&u,&got[j],4);good=u==0x7f123456;}
     }
     for(auto x:ptr)cu(cuMemFree(x));
