@@ -2,8 +2,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run
 import sys
-import bootstrap, random, sass
-targets=[int(x) for x in sys.argv[1:]] or [80,89,90]   # python3 test.py 80 runs one target
+import random
+from tools import bootstrap, sass
+targets=[int(x) for x in sys.argv[1:]] or [80,89,90]   # python3 -m tests.test 80 runs one target
 def stress(n):
     return ''.join(f'load {i}\n' for i in range(n))+''.join(f'add {0 if i==1 else n+i-2} {i}\n' for i in range(1,n))+f'store 0 {n*2-2}'
 bad=['','load 0','load 32 store 0 0','load -1 store 0 0','load 0 store 8 0','load 0 store 0 1','mul 0 0 store 0 0','load 0 store 0 0 store 0 0','load 0 store 1 0 load 1','load 0 div 0 0 store 0 1','arrays load 4094 store 0 0','arrays const 1 store 4095 0',
@@ -41,14 +42,14 @@ with TemporaryDirectory() as d:
     for sm in targets:
         for src,n in good+[(x,0) for x in bad]:
             path.write_text(src)
-            p=run(['./spark',f'sm{sm}.pack',path,out],capture_output=True)
+            p=run(['./build/spark',f'packs/sm{sm}.pack',path,out],capture_output=True)
             assert p.returncode==(0 if n else 1),(src,p.stderr)
             if n:
                 assert bootstrap.section(out.read_bytes(),'.nv.info')[2][8]==n
         # Operations no output needs are dropped, loads included.
         made=[]
         for src in('load 3 load 1 load 0 mul 0 2 fma 1 2 2 const 7 add 4 5 store 2 4','load 1 load 0 fma 0 1 1 store 2 2'):
-            path.write_text(src);assert run(['./spark',f'sm{sm}.pack',path,out],capture_output=True).returncode==0
+            path.write_text(src);assert run(['./build/spark',f'packs/sm{sm}.pack',path,out],capture_output=True).returncode==0
             made.append(out.read_bytes())
         assert made[0]==made[1]
         chain='load 0\n'+''.join(f'add {i} {i}\n' for i in range(4096))+'store 0 4096\n'
@@ -58,7 +59,7 @@ with TemporaryDirectory() as d:
                     'arrays\n'+''.join(f'const {i}\n' for i in range(100))+''.join(f'store {i} {i}\n' for i in range(100)),
                     'arrays\nconst 1\n'+''.join(f'store {i} 0\n' for i in range(100))]:
             path.write_text(src)
-            run(['./spark',f'sm{sm}.pack',path,out,'2'],check=True,capture_output=True)
+            run(['./build/spark',f'packs/sm{sm}.pack',path,out,'2'],check=True,capture_output=True)
             checked(src,out.read_bytes(),sm,'kernel_0000' if src.startswith('arrays') else 'kernel')
     print(f'PASS: {len(good)*len(targets)} valid and {len(bad)*len(targets)} invalid boundary cases')
     rng=random.Random(5);ran=rejected=caught=linked=tight_waits=0;peak=0
@@ -69,7 +70,7 @@ with TemporaryDirectory() as d:
         fits=[] # a batch rejects everything if one program is over the register limit
         for j,src in enumerate(programs):
             path.write_text(src)
-            p=run(['./spark',f'sm{sm}.pack',path,out],capture_output=True,text=True)
+            p=run(['./build/spark',f'packs/sm{sm}.pack',path,out],capture_output=True,text=True)
             if p.returncode:
                 assert 'register pressure' in p.stderr and j,(src,p.stderr);rejected+=1;continue
             arrays=src.startswith('arrays');name='kernel_0000' if arrays else 'kernel'
@@ -95,12 +96,12 @@ with TemporaryDirectory() as d:
         # One cubin for all of them: same instructions as separate compilation, own registers and exit.
         paths=[Path(d)/f'{j}.ir' for j in range(len(programs))]
         for p,src in zip(paths,programs):p.write_text(src)
-        def link(files):return run(['./spark',f'sm{sm}.pack','--link',out],input='\n'.join(map(str,files)),capture_output=True,text=True)
+        def link(files):return run(['./build/spark',f'packs/sm{sm}.pack','--link',out],input='\n'.join(map(str,files)),capture_output=True,text=True)
         assert link(paths).returncode==0
         image=out.read_bytes();regs=bootstrap.section(image,'.nv.info')[2]
         for j,(p,src) in enumerate(zip(paths,programs)):
             name=f'kernel_{j:04}';ins,_=checked(src,image,sm,name);arrays=src.startswith('arrays')
-            assert run(['./spark',f'sm{sm}.pack',p,out],capture_output=True).returncode==0
+            assert run(['./build/spark',f'packs/sm{sm}.pack',p,out],capture_output=True).returncode==0
             one=out.read_bytes()
             assert ins==sass.decode(one,'kernel_0000' if arrays else 'kernel')
             assert regs[24*j+8]==bootstrap.section(one,'.nv.info')[2][8]

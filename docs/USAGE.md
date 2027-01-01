@@ -1,5 +1,7 @@
 # Spark usage guide
 
+Run the commands below from the repository root. Make places binaries and shared libraries in `build/`.
+
 ## Kernel language
 
 Start with `arrays` to pass each input and output as a separate device pointer.
@@ -18,13 +20,13 @@ value numbers.
 
 Every operation rounds to 32-bit float on its own, and very small (subnormal) numbers are kept. Stores come last, and each output can be written once. Separate words with spaces or new lines. Comments aren't supported.
 
-The [normalization example](../work/speed/normalize.ir) computes
+The [normalization example](../benchmarks/inputs/normalize.ir) computes
 `clamp((x − mean) × scale + bias, 0, 6)` with inputs 0 through 3.
 
 ## Launching a kernel
 
-Compile [vector addition](../work/speed/add.ir) with
-`./spark sm80.pack work/speed/add.ir add.cubin`. In an active CUDA context,
+Compile [vector addition](../benchmarks/inputs/add.ir) with
+`./build/spark packs/sm80.pack benchmarks/inputs/add.ir add.cubin`. In an active CUDA context,
 pass the two input pointers, the output pointer and an unsigned 32-bit count.
 This example assumes a positive count and omits driver error handling.
 
@@ -51,30 +53,30 @@ that supports expanded kernel parameters.
 
 ### Fixed layout
 
-Without `arrays` on the first line, a separately compiled kernel is named `kernel` and takes one pointer to 40 back-to-back planes of 1,024 floats. Planes 0–31 are inputs and planes 32–39 are outputs. Launch exactly one block of up to 1,024 threads. Thread `t` handles element `t` of each plane, and there is no bounds check. [example.ir](../example.ir) uses this layout.
+Without `arrays` on the first line, a separately compiled kernel is named `kernel` and takes one pointer to 40 back-to-back planes of 1,024 floats. Planes 0–31 are inputs and planes 32–39 are outputs. Launch exactly one block of up to 1,024 threads. Thread `t` handles element `t` of each plane, and there is no bounds check. [example.ir](../examples/example.ir) uses this layout.
 
 ## Linking and batch compilation
 
 ```sh
-printf '%s\n' work/80/k*.ir | ./spark sm80.pack --link batch.cubin
+printf '%s\n' tests/fixtures/80/k*.ir | ./build/spark packs/sm80.pack --link batch.cubin
 ```
 
 A linked module holds up to 21,756 kernels. Entry points are named
 `kernel_0000`, `kernel_0001` and so on in input order, including fixed-layout
 kernels. The CLI reads whitespace-separated paths.
 
-To write separate files from one process, send input and output path pairs to `./spark sm80.pack --batch -`. Paths can't contain spaces.
+To write separate files from one process, send input and output path pairs to `./build/spark packs/sm80.pack --batch -`. Paths can't contain spaces.
 
 ## Python API
 
 Run `make lib` to build `libspark.so` on Linux or `libspark.dylib` on macOS.
-Keep the library beside [spark.py](../spark.py). Python uses the standard library's
+[spark.py](../spark.py) loads the library from `build/` using the standard library's
 `ctypes`. You can compile in memory without a GPU, CUDA toolkit or subprocess.
 
 ```python
 from spark import Compiler
 
-with Compiler("sm80.pack") as compiler:
+with Compiler("packs/sm80.pack") as compiler:
     add = "arrays load 0 load 1 add 0 1 store 0 2"
     square = "arrays load 0 mul 0 0 store 0 1"
     image = compiler.compile(add)
@@ -87,12 +89,12 @@ raises `spark.SparkError` and leaves the compiler usable. Only open trusted pack
 
 ### Sensor calibration
 
-Use [calibrate.py](../calibrate.py) to specialize a kernel for each sensor's gain and
+Use [calibrate.py](../examples/calibrate.py) to specialize a kernel for each sensor's gain and
 offset. Each kernel computes `clamp(gain × sample + offset, 0, 1)` with a fused
 multiply-add and takes an input pointer, an output pointer and a count.
 
 ```sh
-python3 calibrate.py sm80.pack sensors.cubin --sensor 0.98 0.02 --sensor 1.05 -0.01 --check
+python3 -m examples.calibrate packs/sm80.pack sensors.cubin --sensor 0.98 0.02 --sensor 1.05 -0.01 --check
 ```
 
 The example writes one module with `kernel_0000` and `kernel_0001` in sensor
@@ -104,7 +106,7 @@ On a CUDA machine with CuPy and NumPy installed, use `--run` to include the
 offline checks and launch on the active device. Choose the matching pack.
 
 ```sh
-python3 calibrate.py sm89.pack sensors.cubin --sensor 0.98 0.02 --sensor 1.05 -0.01 --run
+python3 -m examples.calibrate packs/sm89.pack sensors.cubin --sensor 0.98 0.02 --sensor 1.05 -0.01 --run
 ```
 
 The first launch compares all 65,537 output samples bit for bit with a CPU
@@ -115,12 +117,12 @@ include host submission delays.
 
 ## C API
 
-Include [spark.h](../spark.h) and link with `-L. -lspark`. Make the shared library
-available to the dynamic loader at runtime. [test_api.c](../test_api.c) is a complete
+Include [spark.h](../include/spark.h) and compile with `-Iinclude -Lbuild -lspark`. Make the shared library
+available to the dynamic loader at runtime. [test_api.c](../tests/test_api.c) is a complete
 C99 example.
 
 ```c
-spark_pack *pack = spark_open("sm80.pack");
+spark_pack *pack = spark_open("packs/sm80.pack");
 if (!pack) {
     fprintf(stderr, "%s\n", spark_error());
     return 1;

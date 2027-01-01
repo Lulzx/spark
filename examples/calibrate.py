@@ -34,7 +34,7 @@ store 0 7
 
 def check_image(image, sources):
     """Check each linked entry against the IR without a GPU."""
-    import sass
+    from tools import sass
 
     sm = image[48]  # low byte of ELF e_flags
     for i, source in enumerate(sources):

@@ -11,11 +11,11 @@ without a GPU or the CUDA toolkit.
 
 ## Quick start
 
-Compile the [vector addition example](work/speed/add.ir) for an A100.
+From the repository root, compile the [vector addition example](benchmarks/inputs/add.ir) for an A100.
 
 ```sh
 make spark
-./spark sm80.pack work/speed/add.ir add.cubin
+./build/spark packs/sm80.pack benchmarks/inputs/add.ir add.cubin
 ```
 
 The CLI writes `add.cubin` and prints the input path, run number, compile time
@@ -23,9 +23,9 @@ in nanoseconds and output size in bytes. Use a trusted pack matching your GPU.
 
 | Pack | Architecture | Tested GPU |
 | --- | --- | --- |
-| `sm80.pack` | Ampere | A100 |
-| `sm89.pack` | Ada | RTX 4090 |
-| `sm90.pack` | Hopper | H100 |
+| `packs/sm80.pack` | Ampere | A100 |
+| `packs/sm89.pack` | Ada | RTX 4090 |
+| `packs/sm90.pack` | Hopper | H100 |
 
 The example computes `out[i] = a[i] + b[i]` for each element.
 
@@ -50,7 +50,7 @@ compile kernels in memory or link several into one module.
 ```python
 from spark import Compiler
 
-with Compiler("sm80.pack") as compiler:
+with Compiler("packs/sm80.pack") as compiler:
     add = "arrays load 0 load 1 add 0 1 store 0 2"
     square = "arrays load 0 mul 0 0 store 0 1"
     image = compiler.compile(add)
@@ -58,8 +58,8 @@ with Compiler("sm80.pack") as compiler:
 ```
 
 Both calls return cubin bytes. The [usage guide](docs/USAGE.md) covers the
-IR, kernel arguments, batch compilation and [C API](spark.h).
-[calibrate.py](calibrate.py) demonstrates runtime specialization and optional
+IR, kernel arguments, batch compilation and [C API](include/spark.h).
+[calibrate.py](examples/calibrate.py) demonstrates runtime specialization and optional
 GPU verification.
 
 ## Performance

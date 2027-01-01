@@ -5,9 +5,9 @@ import tempfile
 import unittest
 
 from spark import Compiler, SparkError
-from calibrate import calibration, check_image, coefficient, reference
+from examples.calibrate import calibration, check_image, coefficient, reference
 
-FIXED = Path("example.ir").read_text()
+FIXED = Path("examples/example.ir").read_text()
 ARRAYS = "arrays load 0 const 2.5 mul 0 1 store 0 2"
 
 
@@ -17,14 +17,14 @@ class ApiTests(unittest.TestCase):
             out = Path(tmp) / "out.cubin"
             # Relative names also work when the temporary directory contains spaces.
             for sm in (80, 89, 90):
-                pack = Path(f"sm{sm}.pack").resolve()
+                pack = Path(f"packs/sm{sm}.pack").resolve()
                 with self.subTest(sm=sm), Compiler(pack) as compiler:
                     for sources in ([FIXED], [ARRAYS], [ARRAYS, FIXED, ARRAYS]):
                         names = []
                         for i, source in enumerate(sources):
                             names.append(f"{i}.ir")
                             (Path(tmp) / names[-1]).write_text(source)
-                        cmd = [Path("spark").resolve(), pack]
+                        cmd = [Path("build/spark").resolve(), pack]
                         if len(names) == 1:
                             subprocess.run(cmd + [names[0], out], cwd=tmp, check=True,
                                            stdout=subprocess.DEVNULL)
@@ -37,7 +37,7 @@ class ApiTests(unittest.TestCase):
         sources = [calibration(coefficient("0.98"), coefficient("0.02")),
                    calibration(-1.0, 0.5)]
         for sm in (80, 89, 90):
-            with self.subTest(sm=sm), Compiler(f"sm{sm}.pack") as compiler:
+            with self.subTest(sm=sm), Compiler(f"packs/sm{sm}.pack") as compiler:
                 image = compiler.link(sources)
                 self.assertEqual(check_image(image, sources), sm)
                 with self.assertRaisesRegex(ValueError, "does not match"):
@@ -52,7 +52,7 @@ class ApiTests(unittest.TestCase):
     def test_recovery(self):
         with self.assertRaises(SparkError):
             Compiler("nonexistent.pack")
-        with Compiler("sm80.pack") as compiler:
+        with Compiler("packs/sm80.pack") as compiler:
             with self.assertRaisesRegex(SparkError, "undefined SSA"):
                 compiler.compile("store 0 1")
             with self.assertRaisesRegex(SparkError, "missing store"):

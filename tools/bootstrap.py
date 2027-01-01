@@ -124,4 +124,4 @@ def arrays(sm):
         return section(Path(d+'/arrays').read_bytes(),'.text.kernel')[2]
 if __name__=='__main__':
     for sm in [80,89,90]:
-        raw=build(sm);Path(f'sm{sm}.pack').write_bytes(raw[:24]+extras(sm)+raw[24:])
+        raw=build(sm);Path(f'packs/sm{sm}.pack').write_bytes(raw[:24]+extras(sm)+raw[24:])

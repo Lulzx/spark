@@ -29,18 +29,18 @@ linkcheck extracts the instructions from real ptxas cubins with 1, 2, 3 and 48 k
 
 ## Reproduce the experiment
 
-Measured on Linux x86-64 AMD EPYC 9V74, GCC 14.2, Python 3.12.16, NumPy 2.3.5, ptxas and NVIDIA PTX Compiler 12.9.86, nvdisasm 12.9.88. Put the CUDA binaries on PATH. Set CUDA to the toolkit root and NVLIB to the actual static archive if needed. The examples assume installed headers in the toolkit include directory. Reproduction overwrites work/ and result CSV files. Use a fresh copy to preserve the original run.
+Measured on Linux x86-64 AMD EPYC 9V74, GCC 14.2, Python 3.12.16, NumPy 2.3.5, ptxas and NVIDIA PTX Compiler 12.9.86, nvdisasm 12.9.88. Put the CUDA binaries on PATH. Set CUDA to the toolkit root and NVLIB to the actual static archive if needed. The examples assume installed headers in the toolkit include directory. Reproduction overwrites tests/fixtures/ and result CSV files. Use a fresh copy to preserve the original run.
 
 ```sh
 python3 -m pip install numpy
-python3 bootstrap.py
+python3 -m tools.bootstrap
 make spark nvbench CUDA=/usr/local/cuda NVLIB=/usr/local/cuda/lib64/libnvptxcompiler_static.a
-python3 test.py
-python3 bench.py
-python3 verify.py
+python3 -m tests.test
+python3 -m benchmarks.bench
+python3 -m tools.verify
 ```
 
-The saved work tree includes all 48 IR inputs per target, PTX, native output (.native), ptxas (.ref), NVIDIA library (.lib), and disassembly. Use python3 verify.py --reuse-dumps to check the archived traces without running nvdisasm, and the default to disassemble fresh after any rebuild. Without NVIDIA tools, --decode checks rebuilt output with sass.py, after confirming sass.py reproduces the archived nvdisasm text of every .ref file. test.py covers limits, error handling and random programs, and confirms that removing any needed barrier wait, or shortening any arithmetic wait, is detected. The supplied packs are tied to the pinned toolchain. Do not use other versions without auditing layouts.
+The saved fixture directory includes all 48 IR inputs per target, PTX, native output (.native), ptxas (.ref), NVIDIA library (.lib), and disassembly. Use python3 -m tools.verify --reuse-dumps to check the archived traces without running nvdisasm, and the default to disassemble fresh after any rebuild. Without NVIDIA tools, --decode checks rebuilt output with sass.py, after confirming sass.py reproduces the archived nvdisasm text of every .ref file. test.py covers limits, error handling and random programs, and confirms that removing any needed barrier wait, or shortening any arithmetic wait, is detected. The supplied packs are tied to the pinned toolchain. Do not use other versions without auditing layouts.
 
 bench.py fixes seed 8271493 and generates 48 distinct expression DAGs after pack creation. The same 48 run on each target. There are 5–60 operations, 2–12 loads and 1–4 stores. Intermediate values can be reused, loads can occur after arithmetic, and sources may coincide. This is synthetic, template-held-out coverage. The same deterministic cases were used during development and final verification, not a blind test or a representative application workload.
 
@@ -111,17 +111,17 @@ For single kernels, loading the module costs about eight to eleven times as much
 
 ```sh
 make gpucheck CUDA=/usr/local/cuda
-CUDA_MODULE_LOADING=EAGER CUDA_DISABLE_PTX_JIT=1 ./gpucheck > eager.csv
-CUDA_MODULE_LOADING=LAZY CUDA_DISABLE_PTX_JIT=1 ./gpucheck > lazy.csv
+CUDA_MODULE_LOADING=EAGER CUDA_DISABLE_PTX_JIT=1 ./build/gpucheck > eager.csv
+CUDA_MODULE_LOADING=LAZY CUDA_DISABLE_PTX_JIT=1 ./build/gpucheck > lazy.csv
 ```
 
 To compare with NVIDIA's compiler on large arrays, with the static compiler library from the CUDA toolkit:
 
 ```sh
 make gpuspeed CUDA=/usr/local/cuda NVLIB=/usr/local/cuda/lib64/libnvptxcompiler_static.a
-./gpuspeed > speed.csv
+./build/gpuspeed > speed.csv
 ```
 
-speed.py writes its programs and their PTX, which are already in work/speed.
+Run `python3 -m benchmarks.speed` to regenerate the IR and PTX in `benchmarks/inputs/`.
 
 gpucheck chooses the first visible SM80, SM89 or SM90 device, warms its context, alternates order, launches one block of 1024 threads and checks all 40 planes against ptxas output. The Spark total includes online compilation to first synchronized completion. The prebuilt reference total starts with a ready cubin. Initial transfers, result readback and unloading are outside total. Use only successful runs. The batch1, batch4, batch16 and batch48 rows pack that many kernels into one cubin, and their columns are totals for the batch. This is a differential smoke test, not a throughput benchmark.

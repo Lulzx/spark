@@ -12,7 +12,7 @@ int main(int argc,char** argv)try{
     CUdevice device;CUcontext context;CUstream stream;cu(cuInit(0));cu(cuDeviceGet(&device,0));
     int major,minor;cu(cuDeviceGetAttribute(&major,CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR,device));
     cu(cuDeviceGetAttribute(&minor,CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR,device));
-    const string sm=to_string(10*major+minor);Pack pack("sm"+sm+".pack");
+    const string sm=to_string(10*major+minor);Pack pack("packs/sm"+sm+".pack");
     cu(cuDevicePrimaryCtxRetain(&context,device));cu(cuCtxSetCurrent(context));cu(cuStreamCreate(&stream,0));
     const size_t n=argc>1?stoul(argv[1]):1u<<24;const unsigned block=256;
     vector<CUdeviceptr> ptr(20);vector<float> host(n);
@@ -27,7 +27,7 @@ int main(int argc,char** argv)try{
     cout<<"program,spark_compile_us,nvidia_compile_us,spark_first_us,nvidia_first_us,spark_run_us,nvidia_run_us\n";
     for(string name:{"add","normalize","polynomial","sum12","outputs8","chain"}){
         auto text=[&](const string& file){auto b=readFile(file);return string(b.begin(),b.end());};
-        const string source[2]={text("work/speed/"+name+".ir"),text("work/speed/"+name+"."+sm+".ptx")};
+        const string source[2]={text("benchmarks/inputs/"+name+".ir"),text("benchmarks/inputs/"+name+"."+sm+".ptx")};
         Program p(source[0]);
         vector<void*> args;for(int i=0;i<p.inputs;i++)args.push_back(&ptr[i]);
         for(int i=0;i<p.outputs;i++)args.push_back(&ptr[12+i]);

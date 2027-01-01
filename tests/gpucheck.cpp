@@ -82,7 +82,7 @@ int main(int argc,char** argv)try{
     cu(cuDriverGetVersion(&drv));
     string sm=to_string(maj*10+minr);
     cerr<<"SM "<<sm<<" CUDA driver "<<drv<<'\n';
-    Pack pack("sm"+sm+".pack");check(pack.sm==unsigned(maj*10+minr),"wrong target");
+    Pack pack("packs/sm"+sm+".pack");check(pack.sm==unsigned(maj*10+minr),"wrong target");
     cu(cuDevicePrimaryCtxRetain(&context,device));cu(cuCtxSetCurrent(context));
     cu(cuStreamCreate(&stream,CU_STREAM_NON_BLOCKING));
     constexpr size_t size=40*1024;
@@ -95,7 +95,7 @@ int main(int argc,char** argv)try{
     vector<string> sources;vector<vector<float>> expected;
     for(int k=-3;k<48;k++){
         string id=k<0?"warm":string("k")+(k<10?"0":"")+to_string(k);
-        string stem="work/"+sm+"/"+id;
+        string stem="tests/fixtures/"+sm+"/"+id;
         auto raw=readFile(stem+".ir");string src(raw.begin(),raw.end());
         Bytes ref=readFile(stem+(k<0?".lib":".ref"));
         vector<float> out[2]={vector<float>(size),vector<float>(size)};

@@ -1,6 +1,6 @@
-"""Write the gpuspeed programs: work/speed/NAME.ir and equivalent PTX for each target."""
+"""Write the gpuspeed programs: benchmarks/inputs/NAME.ir and equivalent PTX for each target."""
 from pathlib import Path
-from bootstrap import array_ptx
+from tools.bootstrap import array_ptx
 import struct
 def programs():
     yield 'add','load 0\nload 1\nadd 0 1\nstore 0 2\n'
@@ -23,7 +23,7 @@ def body(src):
         k+=1
     return '\n'.join(out)+'\n'
 if __name__=='__main__':
-    root=Path('work/speed');root.mkdir(parents=True,exist_ok=True)
+    root=Path('benchmarks/inputs');root.mkdir(parents=True,exist_ok=True)
     for name,src in programs():
         (root/(name+'.ir')).write_text('arrays\n'+src)
         count=lambda op:1+max(int(r.split()[1]) for r in src.splitlines() if r.startswith(op))

@@ -4,7 +4,7 @@
 
 int main(void) {
     const char *sources[] = {"arrays load 0 store 0 0", "load 0 store 0 0"};
-    spark_pack *pack = spark_open("sm80.pack");
+    spark_pack *pack = spark_open("packs/sm80.pack");
     assert(pack);
     assert(!spark_compile(NULL, sources[0]));
     assert(!spark_compile(pack, NULL));

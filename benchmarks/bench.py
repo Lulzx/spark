@@ -51,7 +51,7 @@ add.u64 ptr,ptr,ofs;"""]
     return '\n'.join(out+['ret;','}'])+'\n'
 def batch(sm,files,exe,ext,suffix,reps):
     pairs=''.join(f'{p}.{ext} {p}.{suffix}\n' for p in files)
-    r=subprocess.run(['./'+exe,f'sm{sm}.pack','--batch','-',str(reps)],input=pairs,text=True,stdout=subprocess.PIPE,check=True)
+    r=subprocess.run(['./build/'+exe,f'packs/sm{sm}.pack','--batch','-',str(reps)],input=pairs,text=True,stdout=subprocess.PIPE,check=True)
     for row in csv.reader(r.stdout.splitlines()):
         yield [sm,exe,Path(row[0]).stem,*map(int,row[1:])]
 def main():
@@ -61,7 +61,7 @@ def main():
     print('corpus sha256',hashlib.sha256(''.join(corpus.values()).encode()).hexdigest(),flush=True)
     rows=[]
     for sm in (80,89,90):
-        d=Path(f'work/{sm}');d.mkdir(parents=True,exist_ok=True)
+        d=Path(f'tests/fixtures/{sm}');d.mkdir(parents=True,exist_ok=True)
         fs=[d/k for k in corpus]
         for name,src in corpus.items():
             (d/(name+'.ir')).write_text(src)
@@ -69,8 +69,8 @@ def main():
         random.Random(sm).shuffle(fs)
         # Untimed initialization inputs also give separate first-library-use rows.
         warm=d/'warm'
-        warm.with_suffix('.ir').write_text(Path('example.ir').read_text())
-        warm.with_suffix('.ptx').write_text(ptx(Path('example.ir').read_text(),sm))
+        warm.with_suffix('.ir').write_text(Path('examples/example.ir').read_text())
+        warm.with_suffix('.ptx').write_text(ptx(Path('examples/example.ir').read_text(),sm))
         for which,ext,suf in [('spark','ir','native'),('nvbench','ptx','lib')]:
             rows.extend(batch(sm,[warm]+fs,which,ext,suf,1))
         for p in fs:

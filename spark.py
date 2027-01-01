@@ -7,7 +7,7 @@ from threading import Lock
 from weakref import finalize
 
 _name = "libspark.dylib" if sys.platform == "darwin" else "libspark.so"
-_lib = C.CDLL(str(Path(__file__).resolve().with_name(_name)))
+_lib = C.CDLL(str(Path(__file__).resolve().parent / "build" / _name))
 
 
 def _bind(name, result, *args):

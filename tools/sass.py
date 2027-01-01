@@ -5,7 +5,7 @@ with archived nvdisasm output. check() executes the decoded stream symbolically 
 enforces register timing, which nvdisasm text and numeric comparison cannot see."""
 import struct
 from collections import namedtuple
-from bootstrap import section
+from tools.bootstrap import section
 Ins=namedtuple('Ins','op dst src neg offset stall write read wait')
 NAMES={0x919:'S2R',0xa24:'IMAD',0xc24:'IMAD',0xa0c:'ISETP',0xc0c:'ISETP',0x625:'WIDE',0x825:'WIDE',0xb82:'LDC',0xab9:'ULDC',0x981:'LDG',0x986:'STG',0x221:'FADD',0x220:'FMUL',0x223:'FFMA',0x209:'FMNMX',0x802:'MOV',0x94d:'EXIT',0x918:'NOP',0x947:'BRA'}
 BODY=5          # the address prologue occupies the first five slots

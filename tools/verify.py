@@ -3,8 +3,8 @@ import subprocess,re,csv,sys,hashlib
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
-import sass as local
-from bootstrap import section
+from tools import sass as local
+from tools.bootstrap import section
 DECODE="--decode" in sys.argv   # no nvdisasm: use sass.py for Spark output
 def dump(p):
     text=subprocess.check_output(['nvdisasm','-c',str(p)],text=True)
@@ -83,7 +83,7 @@ def verify(p,mem):
     return [p.parent.name,p.stem,len(code.splitlines()),code.count('load'),len(expected),n,a.index('EXIT')+1,b.index('EXIT')+1,len(expected)*mem.shape[1]]
 if __name__=='__main__':
     if not __debug__:raise SystemExit('assertions required')
-    root=Path('work');files=sorted(root.glob('*/k*.ir'));assert len(files)==144
+    root=Path('tests/fixtures');files=sorted(root.glob('*/k*.ir'));assert len(files)==144
     if not DECODE and '--reuse-dumps' not in sys.argv:
         with ThreadPoolExecutor(4) as ex:list(ex.map(dump,[p.with_suffix(ext) for p in files for ext in ('.native','.ref')]))
     mem=np.random.default_rng(97431).uniform(-0.12,0.12,(32,1024)).astype('f4')
