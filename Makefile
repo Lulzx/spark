@@ -51,7 +51,7 @@ bench: spark nvbench
 
 .PHONY: demos
 demos: lib
-	python3 -m unittest demos.test_runtime demos.curve.test_curve
+	python3 -m unittest demos.test_runtime demos.curve.test_curve demos.foldspace.test_fold
 	python3 -m demos
 
 .PHONY: curve
@@ -62,3 +62,7 @@ curve: build/curve.dylib
 endif
 curve: lib
 	python3 -m demos.curve --open
+
+.PHONY: foldspace
+foldspace: lib
+	python3 -m demos.foldspace --open

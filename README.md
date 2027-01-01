@@ -9,20 +9,23 @@ patches registers, addresses and instruction waits. With the included packs,
 compilation requires only Make and a C++17 compiler. You can build kernels
 without a GPU or the CUDA toolkit.
 
-## Try Curve Lab
+## Try Foldspace
 
-Draw a curve and compare eight polynomial fits in your browser. On Apple
-silicon the demo runs a Metal shader on your Mac. The offline mode evaluates
-the generated NVIDIA instructions on the CPU. Neither requires a CUDA toolkit.
+Fly through a 3D fractal in your browser. Press **M** to generate a new
+world, **D** to orbit it, or open **Remix** to change the geometry and
+inspect the instructions. Requires Python 3 and WebGL 2.
 
 ```sh
-python3 -m pip install numpy
-make curve
+make foldspace
 ```
 
-[![Curve Lab showing a hand-editable waveform, eight fits and live GPU timing](demos/curve/preview.png)](demos/curve/README.md)
+[![Foldspace flying through Citadel](demos/foldspace/preview.jpg)](demos/foldspace/README.md)
 
-[How Curve Lab works](demos/curve/README.md) · [Other demos](demos/README.md)
+Spark compiles a 3D fold into an NVIDIA cubin. The demo decodes its
+arithmetic into a WebGL shader so you can explore it without an NVIDIA GPU.
+
+[How Foldspace works](demos/foldspace/README.md) ·
+[Curve Lab](demos/curve/README.md) · [Integration demos](demos/README.md)
 
 ## Use cases
 

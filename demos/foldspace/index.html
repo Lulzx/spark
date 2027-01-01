@@ -1,0 +1,844 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>Foldspace / Spark</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --accent: #fdad74;
+      --line: #ffffff35;
+      --muted: #c3c7ce;
+      --mono: 11px/1.5 ui-monospace, Menlo, monospace;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #020507;
+      color: #fff;
+      font:
+        14px/1.45 -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+      overflow: hidden;
+    }
+    canvas,
+    #veil {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: grab;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    #veil {
+      pointer-events: none;
+      background: linear-gradient(
+        180deg,
+        #030509ce,
+        #03050812 17%,
+        transparent 51%,
+        #0305083a 70%,
+        #030508e8 98%
+      );
+    }
+
+    header,
+    footer {
+      position: fixed;
+      left: 3.4vw;
+      right: 3.4vw;
+      transition: opacity 0.2s;
+    }
+    header,
+    nav,
+    .row,
+    .brand,
+    button,
+    .badge,
+    .pair {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    header,
+    .row {
+      justify-content: space-between;
+    }
+    header {
+      top: 28px;
+    }
+    .brand {
+      font-size: 17px;
+      font-weight: 620;
+      letter-spacing: -0.6px;
+    }
+    .brand span {
+      font: var(--mono);
+      letter-spacing: 0.24em;
+      padding-left: 17px;
+      margin-left: 9px;
+      border-left: 1px solid var(--line);
+    }
+    .brand svg {
+      color: var(--accent);
+    }
+    button {
+      background: #121619a1;
+      border: 1px solid var(--line);
+      color: white;
+      border-radius: 100px;
+      cursor: pointer;
+      font: inherit;
+      justify-content: center;
+      backdrop-filter: blur(12px);
+      padding: 0 16px;
+      height: 42px;
+    }
+    button:hover,
+    button.on {
+      background: #ffffff30;
+      border-color: #ffffff96;
+    }
+    button:active {
+      transform: scale(0.96);
+    }
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+    }
+    button.icon {
+      width: 42px;
+      padding: 0;
+    }
+    button.solid {
+      background: #fff;
+      color: #070a0c;
+      border: none;
+      font-weight: 550;
+    }
+    button.solid:hover {
+      background: var(--accent);
+    }
+    svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .brand svg {
+      width: 26px;
+      height: 26px;
+      stroke-width: 3;
+    }
+    footer {
+      bottom: 25px;
+      pointer-events: none;
+    }
+    button,
+    nav,
+    details,
+    summary {
+      pointer-events: auto;
+    }
+    h1 {
+      font-size: clamp(54px, 6.3vw, 116px);
+      letter-spacing: -0.064em;
+      font-weight: 480;
+      margin: 6px 0 11px;
+      line-height: 1.04;
+      text-shadow: 0 3px 28px #0006;
+    }
+    .label,
+    small,
+    .metrics,
+    .badge {
+      font: var(--mono);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .label {
+      color: var(--accent);
+      letter-spacing: 0.17em;
+    }
+    small {
+      color: var(--muted);
+    }
+    .badge {
+      letter-spacing: 0.06em;
+      margin-right: 11px;
+      font-size: 10px;
+    }
+    .badge:before {
+      content: "";
+      display: block;
+      background: var(--accent);
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      box-shadow: 0 0 10px var(--accent);
+    }
+    #dock {
+      align-items: flex-end;
+      margin-bottom: 24px;
+    }
+    #dock nav {
+      align-self: flex-end;
+      margin-bottom: 5px;
+    }
+    #dock button {
+      height: 46px;
+    }
+    #dock .icon {
+      width: 46px;
+    }
+    .metrics {
+      border-top: 1px solid var(--line);
+      padding-top: 16px;
+      color: #aeb4bd;
+      font-size: 10px;
+    }
+    .metrics b {
+      color: white;
+      text-transform: none;
+      font-weight: 500;
+    }
+    .metrics span {
+      margin-right: 22px;
+    }
+    .hint {
+      letter-spacing: 0.01em;
+      text-transform: none;
+      color: #c3cad1;
+      font-size: 12px;
+    }
+    aside {
+      position: fixed;
+      right: 3.4vw;
+      top: 90px;
+      width: min(352px, 94vw);
+      background: #11151aeb;
+      backdrop-filter: blur(28px);
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      max-height: calc(100dvh - 195px);
+      overflow: auto;
+      box-shadow: 0 12px 45px #0006;
+    }
+    aside h2 {
+      margin: 0;
+      font-size: 18px;
+      letter-spacing: -0.03em;
+      font-weight: 560;
+    }
+    aside button {
+      height: 34px;
+      font-size: 12px;
+    }
+    aside .row {
+      margin-bottom: 12px;
+    }
+    label {
+      display: block;
+      color: var(--muted);
+      margin-top: 13px;
+      font-size: 13px;
+    }
+    output {
+      float: right;
+      color: #fff;
+      font: var(--mono);
+    }
+    input {
+      display: block;
+      width: 100%;
+      margin: 6px 0;
+      accent-color: var(--accent);
+      height: 14px;
+      cursor: pointer;
+    }
+    pre {
+      background: #020608aa;
+      padding: 12px;
+      overflow: auto;
+      max-height: 215px;
+      font: var(--mono);
+      color: #f2f6f9;
+      border-radius: 6px;
+    }
+    p {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    summary {
+      cursor: pointer;
+      padding: 12px 0;
+      font-size: 13px;
+    }
+    #swatches {
+      margin-top: 18px;
+    }
+    #swatches button {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: 0;
+    }
+    #swatches .on {
+      outline: 1px solid white;
+      outline-offset: 3px;
+    }
+    #warning {
+      position: fixed;
+      left: 50%;
+      top: 44%;
+      transform: translate(-50%, -50%);
+      padding: 12px;
+      border-radius: 10px;
+      background: #10151d;
+      font-size: 14px;
+    }
+    #warning:empty,
+    [hidden] {
+      display: none !important;
+    }
+    .clean header,
+    .clean footer,
+    .clean aside {
+      opacity: 0;
+      visibility: hidden;
+    }
+    #restore {
+      position: fixed;
+      right: 18px;
+      top: 18px;
+      opacity: 0;
+      transition: opacity 0.2s;
+      visibility: hidden;
+    }
+    .clean #restore {
+      visibility: visible;
+    }
+    .clean #restore:hover,
+    .clean #restore:focus {
+      opacity: 1;
+    }
+    @media (max-width: 730px) {
+      header {
+        top: 17px;
+      }
+      .brand span,
+      .badge,
+      .hint,
+      .cut {
+        display: none;
+      }
+      #dock {
+        flex-direction: column;
+        align-items: start;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      #dock nav {
+        align-self: stretch;
+      }
+      footer {
+        bottom: 14px;
+      }
+      .metrics {
+        padding-top: 12px;
+        font-size: 9px;
+        letter-spacing: 0;
+      }
+      .metrics span {
+        margin-right: 10px;
+      }
+      aside {
+        top: 74px;
+        max-height: calc(100dvh - 201px);
+      }
+      nav {
+        gap: 6px;
+      }
+      #dock button {
+        height: 41px;
+        padding: 0 13px;
+      }
+      #dock .icon {
+        width: 41px;
+        padding: 0;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition: none !important;
+      }
+    }
+  </style>
+  <canvas aria-label="Interactive 3D fractal. Drag to rotate and scroll to zoom."></canvas>
+  <div id="veil"></div>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 32 32"><path d="M16 2v28M2 16h28M6 6l20 20M6 26L26 6" /></svg>Spark<span
+        >FOLDSPACE</span
+      >
+    </div>
+    <nav>
+      <div id="backend" class="badge">WebGL 2</div>
+      <button id="pause" class="icon" aria-label="Pause motion" title="Pause motion · Space">
+        <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3" /></svg>
+      </button>
+      <button id="save" class="icon" aria-label="Save image" title="Save image · S">
+        <svg viewBox="0 0 24 24">
+          <path d="M3 7h4l2-3h6l2 3h4v13H3z" />
+          <circle cx="12" cy="13" r="4" />
+        </svg>
+      </button>
+      <button id="clean" class="icon" aria-label="Hide controls" title="Hide controls · H">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5" /></svg>
+      </button>
+      <button id="edit" aria-expanded="false">
+        <svg viewBox="0 0 24 24">
+          <path d="M3 7h6m4 0h8M3 17h11m4 0h3" />
+          <circle cx="11" cy="7" r="2" />
+          <circle cx="16" cy="17" r="2" /></svg
+        >Remix
+      </button>
+    </nav>
+  </header>
+  <footer>
+    <div id="dock" class="row">
+      <div>
+        <div class="label" id="number">01 / 04</div>
+        <h1 id="name">Citadel</h1>
+      </div>
+      <nav>
+        <button id="prev" aria-label="Previous world" title="Previous world · ←" class="icon">
+          <svg viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7" /></svg>
+        </button>
+        <button id="next" aria-label="Next world" title="Next world · →" class="icon">
+          <svg viewBox="0 0 24 24"><path d="M10 5l7 7-7 7" /></svg>
+        </button>
+        <button id="dive" title="Move towards the surface · D">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="8" />
+            <circle cx="12" cy="12" r="3" /></svg
+          >Dive
+        </button>
+        <button class="solid" id="mutate" title="Randomize fold · M">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 6h3c5 0 6 12 11 12h4m-3-3 3 3-3 3M3 18h3q2 0 4-4m4-5q1-3 4-3h3m-3-3 3 3-3 3" /></svg
+          >Mutate
+        </button>
+      </nav>
+    </div>
+    <div class="row metrics">
+      <div>
+        <span>Spark <b id="us">—</b></span
+        ><span>SM89 <b id="ic">—</b></span
+        ><span>Depth <b id="depth">—</b></span
+        ><span class="cut">Frame <b id="fps">—</b></span>
+      </div>
+      <div class="hint">Drag to orbit　 Scroll to zoom　 Double-click to reset</div>
+    </div>
+  </footer>
+  <aside hidden>
+    <div class="row">
+      <h2>Fold geometry</h2>
+      <button id="reset">Reset</button>
+    </div>
+    <div id="sliders"></div>
+    <div class="row" id="swatches"></div>
+    <details>
+      <summary>Inside the compiler</summary>
+      <p>
+        Spark compiles one 3D fold to an NVIDIA cubin. Its decoded arithmetic drives this WebGL shader. The
+        compile time excludes decoding and browser shader linking.
+      </p>
+      <nav>
+        <button id="ir">IR</button><button id="sass">SASS</button><button id="glsl">GLSL</button
+        ><button id="binary">↓ Cubin</button>
+      </nav>
+      <pre id="src"></pre>
+    </details>
+  </aside>
+  <button id="restore">Show controls</button>
+  <div id="warning" role="alert">Compiling geometry…</div>
+  <script type="text/plain" id="presetData">
+    /*PRESETS*/
+  </script>
+  <script id="fragment" type="text/plain">
+    /*SHADER*/
+  </script>
+  <script>
+    const presets = JSON.parse(document.getElementById("presetData").textContent),
+      names = Object.keys(presets);
+    const $ = (id) => document.getElementById(id),
+      canvas = document.querySelector("canvas"),
+      gl = canvas.getContext("webgl2", { antialias: false, alpha: false });
+    const colors = [
+      ["#6ac7ed", "#ff7a32"],
+      ["#9d78ee", "#ffcee5"],
+      ["#5bdfbe", "#ffff9c"],
+      ["#ffc795", "#63baff"],
+      ["#f06554", "#ffcc4a"],
+      ["#becddd", "#d9f7ff"],
+    ];
+    const rgb = (s) =>
+      s
+        .slice(1)
+        .match(/../g)
+        .map((v) => (parseInt(v, 16) / 255) ** 2.2);
+    let world = 0,
+      palette = 0,
+      params,
+      compiled,
+      program,
+      U = {},
+      code = "glsl",
+      generation = 0,
+      timer,
+      activeParams,
+      paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let yaw = 0.59,
+      pitch = 0.35,
+      range = 3.2,
+      desired = range,
+      t = 0,
+      last = 0,
+      frames = 0,
+      second = 0,
+      drag = false,
+      dive = true,
+      quality = 1.0;
+    function shader(kind, source) {
+      const s = gl.createShader(kind);
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+      return s;
+    }
+    function link(fold) {
+      const vs = shader(
+        gl.VERTEX_SHADER,
+        "#version 300 es\nvoid main(){gl_Position=vec4(vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.),0.,1.);}",
+      );
+      const fs = shader(gl.FRAGMENT_SHADER, $("fragment").textContent.trim().replace("// FOLD", fold));
+      const p = gl.createProgram();
+      gl.attachShader(p, vs);
+      gl.attachShader(p, fs);
+      gl.linkProgram(p);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+      if (program) gl.deleteProgram(program);
+      program = p;
+      gl.useProgram(p);
+      for (const key of [
+        "resolution",
+        "eye",
+        "target",
+        "key",
+        "glow",
+        "zoom",
+        "time",
+        "scale",
+        "detail",
+        "steps",
+        "tunnel",
+        "travel",
+      ])
+        U[key] = gl.getUniformLocation(p, key);
+    }
+    function source() {
+      if (!compiled) return;
+      $("src").textContent = code === "sass" ? compiled.sass.join("\n") : compiled[code];
+      for (let c of ["ir", "sass", "glsl"]) $(c).classList.toggle("on", code === c);
+    }
+    async function generate() {
+      const id = ++generation,
+        values = params.slice();
+      try {
+        const res = await fetch("/compile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(values),
+        });
+        if (!res.ok) throw Error("Spark could not compile this fold");
+        const data = await res.json();
+        if (id !== generation) return;
+        link(data.glsl);
+        compiled = data;
+        activeParams = values;
+        source();
+        $("warning").textContent = "";
+        $("us").textContent = data.us.toFixed(1) + " µs";
+        $("ic").textContent = data.sass.length + " instructions";
+      } catch (e) {
+        $("warning").textContent = e.message;
+        console.error(e);
+      }
+    }
+    function color(i) {
+      palette = i;
+      document.documentElement.style.setProperty("--accent", colors[i][1]);
+      [...$("swatches").children].forEach((b, j) => b.classList.toggle("on", i === j));
+    }
+    function home() {
+      yaw = 0.59;
+      pitch = 0.35;
+      desired = range = 3.2;
+      setDive(dive);
+    }
+    function sync() {
+      [...document.querySelectorAll("input")].forEach((el, i) => {
+        el.value = params[i];
+        el.previousElementSibling.textContent = Number(el.value).toFixed(2);
+      });
+    }
+    function select(i) {
+      clearTimeout(timer);
+      world = (i + names.length) % names.length;
+      params = presets[names[world]].slice();
+      $("name").textContent = names[world];
+      $("number").textContent = "0" + (world + 1) + "  /  0" + names.length;
+      home();
+      color(world);
+      sync();
+      generate();
+    }
+    function setDive(on) {
+      dive = on;
+      $("dive").lastChild.textContent = on ? "Orbit" : "Dive";
+      $("dive").title = on ? "View from outside · D" : "Fly through · D";
+      document.querySelector(".hint").textContent =
+        (on ? "Drag to steer" : "Drag to orbit") + "　 Scroll to zoom　 Double-click to reset";
+    }
+    function pose() {
+      const a = yaw,
+        b = pitch;
+      return [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)];
+    }
+    function render(high = false) {
+      if (!program) return;
+      const q = high ? Math.min(devicePixelRatio, 2) : quality;
+      const w = Math.round(innerWidth * q),
+        h = Math.round(innerHeight * q);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+        gl.viewport(0, 0, w, h);
+      }
+      const scale = activeParams[0],
+        levels = Math.min(16, Math.ceil(Math.log((95 * 4.35) / range) / Math.log(scale)));
+      const eye = pose().map((x) => x * 3.2);
+      gl.uniform1i(U.tunnel, dive ? 1 : 0);
+      gl.uniform1f(U.travel, -t * 0.45);
+      gl.uniform2f(U.resolution, w, h);
+      gl.uniform3fv(U.eye, eye);
+      gl.uniform3f(U.target, ...(dive ? [yaw - 0.59, pitch - 0.35, 0] : [0, 0, 0]));
+      gl.uniform3fv(U.key, rgb(colors[palette][0]));
+      gl.uniform3fv(U.glow, rgb(colors[palette][1]));
+      const baseZoom = dive ? 1.2 : innerWidth < innerHeight ? 1.0 : world === 0 ? 1.37 : 2;
+      gl.uniform1f(U.zoom, (baseZoom * 3.2) / range);
+      gl.uniform1f(U.time, t);
+      gl.uniform1f(U.scale, scale);
+      gl.uniform1i(U.steps, levels);
+      gl.uniform1f(U.detail, high ? 0.58 : 0.9);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      $("depth").textContent = levels + " folds";
+    }
+    let still;
+    function frame(ms) {
+      const dt = Math.min(0.05, (ms - last) / 1000);
+      last = ms;
+      if (!paused && !drag) {
+        t += dt;
+        if (!dive) yaw += dt * 0.052;
+      }
+      range =
+        Math.abs(desired - range) < 0.0001 ? desired : range + (desired - range) * (1 - Math.exp(-dt * 9));
+      if (paused) {
+        const view = [program, innerWidth, innerHeight, yaw, pitch, dive, palette, range];
+        if (!still || view.some((value, i) => value !== still[i])) render(true);
+        still = view;
+        $("fps").textContent = "paused";
+        frames = 0;
+        second = ms;
+        requestAnimationFrame(frame);
+        return;
+      }
+      still = null;
+      render();
+      frames++;
+      if (ms - second > 1050) {
+        const fps = (frames * 1000) / (ms - second);
+        $("fps").textContent = fps.toFixed(0) + " fps";
+        quality = Math.max(0.64, Math.min(1.35, quality * (fps < 29 ? 0.88 : fps > 52 ? 1.05 : 1)));
+        frames = 0;
+        second = ms;
+      }
+      requestAnimationFrame(frame);
+    }
+    function toggle() {
+      paused = !paused;
+      $("pause").innerHTML =
+        '<svg viewBox="0 0 24 24">' +
+        (paused
+          ? '<path d="M7 4l13 8-13 8Z" fill="currentColor"/>'
+          : '<path d="M8 5v14M16 5v14" stroke-width="3"/>') +
+        "</svg>";
+      $("pause").setAttribute("aria-label", paused ? "Play motion" : "Pause motion");
+    }
+    function clean() {
+      document.body.classList.toggle("clean");
+    }
+    canvas.onclick = () => {
+      if (document.body.classList.contains("clean")) clean();
+    };
+    function save() {
+      if (!program) return;
+      render(true);
+      const a = document.createElement("a");
+      a.href = canvas.toDataURL();
+      a.download = "foldspace.png";
+      a.click();
+    }
+    function mutate() {
+      const r = (a, b) => a + Math.random() * (b - a);
+      params = [r(1.85, 2.65), r(-45, 45), r(-85, 85), 1, r(0.2, 1.1), r(0.05, 0.95)].map(
+        (v) => +v.toFixed(2),
+      );
+      $("name").textContent = "Mutation";
+      $("number").textContent = "GENERATED WORLD";
+      color(Math.floor(Math.random() * colors.length));
+      home();
+      sync();
+      generate();
+    }
+    for (const [i, [title, min, max, step]] of [
+      ["Scale", 1.65, 3.4, 0.01],
+      ["Twist", -180, 180, 1],
+      ["Tilt", -180, 180, 1],
+      ["Axis X", 0.6, 1.3, 0.01],
+      ["Axis Y", 0, 1.25, 0.01],
+      ["Axis Z", 0, 1.25, 0.01],
+    ].entries()) {
+      const label = document.createElement("label");
+      label.textContent = title;
+      const output = document.createElement("output"),
+        el = document.createElement("input");
+      el.type = "range";
+      Object.assign(el, { min, max, step });
+      el.oninput = () => {
+        params[i] = Number(el.value);
+        $("name").textContent = "Remix";
+        $("number").textContent = "CUSTOM WORLD";
+        output.textContent = params[i].toFixed(2);
+        clearTimeout(timer);
+        timer = setTimeout(generate, 60);
+      };
+      label.append(output, el);
+      $("sliders").append(label);
+    }
+    colors.forEach(([a, b], i) => {
+      const el = document.createElement("button");
+      el.style.background = "linear-gradient(130deg," + a + "," + b + ")";
+      el.setAttribute("aria-label", "Palette " + (i + 1));
+      el.onclick = () => color(i);
+      $("swatches").append(el);
+    });
+    $("edit").onclick = () => {
+      const el = document.querySelector("aside");
+      el.hidden = !el.hidden;
+      $("edit").setAttribute("aria-expanded", !el.hidden);
+    };
+    $("prev").onclick = () => select(world - 1);
+    $("next").onclick = () => select(world + 1);
+    $("reset").onclick = () => select(world);
+    $("mutate").onclick = mutate;
+    $("pause").onclick = toggle;
+    $("save").onclick = save;
+    $("clean").onclick = clean;
+    $("restore").onclick = clean;
+    $("dive").onclick = () => {
+      setDive(!dive);
+      home();
+    };
+    for (const id of ["ir", "sass", "glsl"])
+      $(id).onclick = () => {
+        code = id;
+        source();
+      };
+    $("binary").onclick = () => {
+      if (!compiled) return;
+      const a = document.createElement("a");
+      a.download = "fold.cubin";
+      a.href = "data:application/octet-stream;base64," + compiled.binary;
+      a.click();
+    };
+    canvas.onwheel = (e) => {
+      e.preventDefault();
+      desired = Math.min(6, Math.max(0.15, desired * Math.exp(e.deltaY * 0.0015)));
+    };
+    canvas.ondblclick = home;
+    canvas.onpointerdown = (e) => {
+      drag = [e.clientX, e.clientY];
+      canvas.setPointerCapture(e.pointerId);
+    };
+    canvas.onpointermove = (e) => {
+      if (!drag) return;
+      yaw -= (e.clientX - drag[0]) * 0.005;
+      pitch = Math.max(-1.5, Math.min(1.5, pitch + (e.clientY - drag[1]) * 0.005));
+      if (dive) {
+        yaw = Math.max(-0.2, Math.min(1.38, yaw));
+        pitch = Math.max(-0.4, Math.min(1.1, pitch));
+      }
+      drag = [e.clientX, e.clientY];
+    };
+    canvas.onlostpointercapture = () => (drag = false);
+    window.onkeydown = (e) => {
+      if (e.target.matches("input") && e.key !== "Escape") return;
+      const fn = {
+        ArrowRight: $("next").onclick,
+        ArrowLeft: $("prev").onclick,
+        " ": toggle,
+        s: save,
+        d: $("dive").onclick,
+        m: mutate,
+        h: clean,
+        r: home,
+        Escape: () => {
+          document.body.classList.remove("clean");
+          document.querySelector("aside").hidden = true;
+          $("edit").setAttribute("aria-expanded", "false");
+        },
+      }[e.key];
+      if (fn) {
+        e.preventDefault();
+        fn();
+      }
+    };
+    if (!gl) $("warning").textContent = "WebGL 2 is required. Enable GPU acceleration in your browser.";
+    else {
+      const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+      if (dbg && gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL).includes("Metal"))
+        $("backend").textContent = "WebGL 2 / Metal";
+      if (paused) {
+        paused = false;
+        toggle();
+      }
+      select(0);
+      requestAnimationFrame(frame);
+    }
+  </script>
+</html>
