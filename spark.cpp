@@ -4,6 +4,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -26,7 +27,8 @@ static void save(const string& path,const Bytes& bytes){
     ofstream f(path,ios::binary);
     f.write((const char*)bytes.data(),bytes.size()); f.close(); check(f.good(),"write failed");
 }
-struct Op{char kind; int a,b;};
+// imm is a load or store plane, or a constant's bits. src holds n value ids.
+struct Op{char kind; int n; unsigned imm; int src[3];};
 struct Program {
     array<Op,64> ops{};
     array<int,64> last{};
@@ -39,30 +41,52 @@ struct Program {
             auto w=src.substr(0,src.find_first_of(" \t\r\n"));
             src.remove_prefix(w.size());return w;
         };
-        auto integer=[&](){
-            auto w=word();check(!w.empty(),"missing operand");int v;
+        auto number=[&](string_view w){
+            check(!w.empty(),"missing operand");int v;
             auto r=from_chars(w.data(),w.data()+w.size(),v);
             check(r.ec==errc{} && r.ptr==w.data()+w.size() && v>=0,"bad operand");return v;
+        };
+        auto integer=[&](){return number(word());};
+        auto constant=[&]()->unsigned{
+            auto w=word();check(!w.empty(),"missing operand");
+            if(w.substr(0,2)=="0x"){ // raw FP32 bits
+                unsigned v;auto r=from_chars(w.data()+2,w.data()+w.size(),v,16);
+                check(r.ec==errc{} && r.ptr==w.data()+w.size(),"bad constant");return v;
+            }
+            char text[64],*end;check(w.size()<sizeof text,"bad constant");
+            memcpy(text,w.data(),w.size());text[w.size()]=0;
+            // strtof would also take hex floats, inf and nan. Those go through 0x bits.
+            check(w.find_first_not_of("0123456789+-.eE")==w.npos,"bad constant");
+            float f=strtof(text,&end);check(end==text+w.size()&&f-f==0,"bad constant");
+            unsigned v;memcpy(&v,&f,4);return v;
         };
         auto use=[&](int id){check(id<values,"undefined SSA value");last[id]=n;};
         unsigned stores=0;
         for(;;){
             auto op=word();if(op.empty())break;
             check(n<64,"more than 64 operations");
-            int a=integer(),b=0; char k;
+            Op o{};
+            auto sources=[&](char k,int count){
+                o.kind=k;o.n=count;for(int i=0;i<count;i++){o.src[i]=integer();use(o.src[i]);}
+            };
             if(op=="store"){
-                check(a<8 && !(stores&(1u<<a)),"invalid or duplicate output");
-                stores|=1u<<a; b=integer();use(b);k='s';
+                o.imm=integer();
+                check(o.imm<8 && !(stores&(1u<<o.imm)),"invalid or duplicate output");
+                stores|=1u<<o.imm;sources('s',1);
             }else{
                 check(!stores,"stores must be terminal");
-                if(op=="load"){check(a<32,"invalid input plane");k='l';}
-                else{
-                    check(op=="add"||op=="sub"||op=="mul","unknown opcode");
-                    k=op=="add"?'+':op=="sub"?'-':'*'; b=integer();use(a);use(b);
-                }
+                if(op=="load"){o.kind='l';o.imm=integer();check(o.imm<32,"invalid input plane");}
+                else if(op=="const"){o.kind='c';o.imm=constant();}
+                else if(op=="add")sources('+',2);
+                else if(op=="sub")sources('-',2);
+                else if(op=="mul")sources('*',2);
+                else if(op=="fma")sources('f',3);
+                else if(op=="min")sources('m',2);
+                else if(op=="max")sources('M',2);
+                else check(false,"unknown opcode");
                 last[n]=n;values++;
             }
-            ops[n++]={k,a,b};
+            ops[n++]=o;
         }
         check(stores,"missing store");
     }
@@ -71,9 +95,12 @@ struct Program {
     bool loadsFirstFits()const{
         int live=0,peak=0;
         for(bool loads:{true,false})for(int i=0;i<n;i++){
-            auto [k,a,b]=ops[i];
-            if((k=='l')!=loads||k=='s')continue;
-            if(k!='l')live-=(last[a]==i)+(b!=a&&last[b]==i);
+            auto& o=ops[i];
+            if((o.kind=='l')!=loads||o.kind=='s')continue;
+            for(int j=0;j<o.n;j++){
+                bool repeated=false;for(int q=0;q<j;q++)repeated|=o.src[q]==o.src[j];
+                live-=!repeated&&last[o.src[j]]==i;
+            }
             peak=max(peak,++live);
             if(last[i]==i)live--;
         }
@@ -87,14 +114,15 @@ struct Body{Bytes text;unsigned exit,regs;};
 struct Pack {
     unsigned sm,start,slots,regA,regB,exitPos;
     Bytes base;
+    unsigned char extra[4][16]; // FFMA, minimum, maximum, MOV of a constant
     // Seed sections that link() repeats per kernel, and the fields it patches in them.
     Bytes frame,info,kernelInfo,callgraph,action;
     size_t constSize=0,frameExit=0,infoConst=0,infoExit=0;
     explicit Pack(const string& path){
-        Bytes raw=readFile(path);check(raw.size()>24,"short pack");
+        Bytes raw=readFile(path);check(raw.size()>88,"short pack");
         unsigned hdr[6];memcpy(hdr,raw.data(),24);
         sm=hdr[0];start=hdr[1];slots=hdr[2];regA=hdr[3];regB=hdr[4];exitPos=hdr[5];
-        base.assign(raw.begin()+24,raw.end());
+        memcpy(extra,raw.data()+24,64);base.assign(raw.begin()+88,raw.end());
         check((sm==80||sm==89||sm==90)&&slots>=141&&slots<=256&&
               start+16ull*slots<=base.size()&&regA<base.size()&&regB<base.size()&&
               exitPos+4ull<=base.size(),"invalid pack");
@@ -157,33 +185,34 @@ struct Pack {
         }else for(;m<p.n;m++)order[m]=m;
         for(int at=0;at<p.n;at++){
             int i=order[at];
-            auto [k,a,b]=p.ops[i];
-            int ra=k=='l'||k=='s'?0:reg[a], rb=k=='l'?0:reg[b];
-            // Retire both inputs after capturing their physical names. An FP32
+            auto& o=p.ops[i];const char k=o.kind;
+            int from[3];unsigned touched=0;
+            for(int j=0;j<o.n;j++){from[j]=reg[o.src[j]];touched|=1u<<from[j];}
+            // Retire the inputs after capturing their physical names. An FP32
             // instruction can write one of its own sources on its last use.
-            if(k!='s' && k!='l'){
-                if(p.last[a]==i) freeMask|=1u<<ra;
-                if(p.last[b]==i) freeMask|=1u<<rb;
-            }
+            if(k!='s')for(int j=0;j<o.n;j++)if(p.last[o.src[j]]==i)freeMask|=1u<<from[j];
             int dst=0;
             if(k!='s'){
                 check(freeMask!=0,"register pressure exceeds 28 live values");
                 dst=__builtin_ctz(freeMask);freeMask&=~(1u<<dst);reg[i]=dst;
-                count=max(count,dst+1);
+                count=max(count,dst+1);touched|=1u<<dst;
             }
             auto d=emit(k=='l'?5:k=='s'?137:k=='*'?135:k=='-'?136:7);
+            if(k=='f'||k=='m'||k=='M'||k=='c')memcpy(d,extra[k=='f'?0:k=='m'?1:k=='M'?2:3],16);
             if(k=='l'||k=='s'){
-                int offset=(a+(k=='s'?32:0))*4096;
+                int offset=(o.imm+(k=='s'?32:0))*4096;
                 if(k=='l') d[2]=dst;
-                else {d[4]=rb;d[13]=0xe8;}
+                else {d[4]=from[0];d[13]=0xe8;}
                 d[5]=offset;d[6]=offset>>8;d[7]=offset>>16;
             }else{
-                d[2]=dst;d[3]=ra;d[4]=rb;
-                d[13]=0xec;d[14]=0x0f; // six cycles for producer -> consumer
+                d[2]=dst;
+                if(k=='c')memcpy(d+4,&o.imm,4);else{d[3]=from[0];d[4]=from[1];}
+                if(k=='f')d[8]=from[2];
+                d[13]=0xec;d[14]=0x0f;d[15]=0; // six cycles for producer -> consumer
             }
             // Sources need their data. A destination can also still be owed to an
             // unused load whose register was recycled.
-            drain(d,k=='l'?1u<<dst:k=='s'?1u<<rb:1u<<dst|1u<<ra|1u<<rb);
+            drain(d,touched);
             if(k=='l'){
                 int b=0;while(b<3&&pend[b])b++;
                 pend[b]|=1u<<dst;

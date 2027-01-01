@@ -1,6 +1,6 @@
 # Spark | A native CUDA copy-and-patch prototype
 
-Spark compiles a small straight-line, single-assignment language into an NVIDIA ELF cubin for SM80, SM89 or SM90. C++17, no CUDA toolkit or FTLC dependency in the online compiler. The offline template extractor uses NVIDIA ptxas 12.9.86. This is experimental. It has run correctly on an A100 and an RTX 4090 (see Hardware results).
+Spark compiles a small straight-line, single-assignment language into an NVIDIA ELF cubin for SM80, SM89 or SM90. C++17, no CUDA toolkit or FTLC dependency in the online compiler. The offline template extractor uses NVIDIA ptxas 12.9.86. This is experimental. It has run correctly on an A100, an RTX 4090 and an H100 (see Hardware results).
 
 ## Quick start
 
@@ -34,21 +34,37 @@ store 0 6
 store 1 3
 ```
 
-This writes (input0 - input1) squared plus input1 times input2 to output 0, and the difference to output 1. Arithmetic is FP32, individually rounded. Load takes an input plane index 0–31. Add, sub and mul take two previously defined value IDs. Store takes an output index 0–7 followed by a value ID and writes plane 32 + index. Stores form a terminal suffix. Repeated writes to the same plane are rejected. Maximum 64 IR operations, up to 28 live values, no spills. No arbitrary CUDA source, dynamic addressing, branching, reductions, FP16 or shared memory.
+This writes (input0 - input1) squared plus input1 times input2 to output 0, and the difference to output 1. Arithmetic is FP32, individually rounded, with subnormals kept. Load takes an input plane index 0–31. Add, sub, mul, min and max take two previously defined value IDs. Fma takes three and computes a × b + c with one rounding. Min and max return the other operand when one is NaN. Const makes a value from a decimal number or from raw FP32 bits such as 0x7f800000. It occupies a register and an instruction slot. Store takes an output index 0–7 followed by a value ID and writes plane 32 + index. Stores form a terminal suffix. Repeated writes to the same plane are rejected. Maximum 64 IR operations, up to 28 live values, no spills. No arbitrary CUDA source, dynamic addressing, branching, reductions, FP16 or shared memory.
 
 ## Relation to FTLC
 
-[FTLC](https://github.com/rysana-os/ftlc) is a separate, much broader compiler. Since 0.6.0 (31 December 2026) its experimental [CUDA build](https://github.com/rysana-os/ftlc/blob/master/docs/cuda.md) compiles CUDA C++, host and device code, and leaves the final step to machine code to the NVIDIA driver when the program first starts. Spark covers only that final step, for five FP32 operations in a fixed memory layout, and needs neither ptxas nor the driver's compiler. It does not read PTX or CUDA C++, so the two do not work together today. Spark has no FTLC dependency.
+[FTLC](https://github.com/rysana-os/ftlc) is a separate, much broader compiler. Since 0.6.0 (31 December 2026) its experimental [CUDA build](https://github.com/rysana-os/ftlc/blob/master/docs/cuda.md) compiles CUDA C++, host and device code, and leaves the final step to machine code to the NVIDIA driver when the program first starts. Spark covers only that final step, for a handful of FP32 operations in a fixed memory layout, and needs neither ptxas nor the driver's compiler. It does not read PTX or CUDA C++, so the two do not work together today. Spark has no FTLC dependency.
 
 ## Design
 
-bootstrap.py compiles one synthetic seed per SM. It checks the expected native opcode layout and records code and metadata positions. The seed supplies the ELF container, five-instruction address prologue and independent 16-byte instruction templates. Only that seed is needed. The workload corpus never participates in stencil generation.
+bootstrap.py compiles one synthetic seed per SM. It checks the expected native opcode layout and records code and metadata positions. The seed supplies the ELF container, five-instruction address prologue and independent 16-byte instruction templates. A second seed supplies templates for fused multiply-add, min, max and constants, stored with operands and scheduling cleared. Only these seeds are needed. The workload corpus never participates in stencil generation.
 
 spark.cpp parses the text, checks operands and computes last uses. A register bitmap assigns R4–R31. Arithmetic may reclaim a dying source for its destination. R0–R3 stay reserved. The emitter copies and patches native LDG.E, STG.E, FADD, negated-input FADD and FMUL instructions, relocates EXIT and the trailing self-branch, and fills unused slots with NOPs. It updates the exit metadata and register counts including the pre-Hopper section field. The static file size reflects the maximum capacity. The executed instruction stream varies in length.
 
 Loads overlap. All loads are emitted first when that fits in the 28 working registers, otherwise source order is kept. Each load signals one of dependency barriers 2–5, and only an instruction that touches the loaded register waits. With more than four outstanding loads the last barrier is shared, which ptxas also does. Arithmetic uses a fixed six-cycle stall, where ptxas goes as low as four cycles and interleaves independent work. Spark and ptxas both use 5,214 static slots through EXIT summed across the corpus, including the prologue. Slot count is not a timing prediction.
 
 sass.py holds a static model of the register timing. Assuming every load takes 500 cycles, the median corpus kernel takes 1.14 times the modelled cycles of the ptxas version (1.49 times at 100 cycles, 1.07 at 1000). The model ignores caches, bandwidth and contention between warps. Mean declared register count is 12.6, against 13.8 for ptxas. Every kernel declares two registers more than it uses, as ptxas does. Without them an A100 and an RTX 4090 both faulted on the first kernel that used R14.
+
+A fused normalization, clamp((x - mean) × scale + bias, 0, 6), with inputs 0–3 in that order:
+
+```
+load 0
+load 1
+load 2
+load 3
+sub 0 1
+fma 4 2 3
+const 0
+max 5 6
+const 6
+min 7 8
+store 0 9
+```
 
 ## Many kernels in one cubin
 
@@ -97,20 +113,19 @@ verify.py checks the common address prologue against the reference, interprets t
 
 ## Hardware results
 
-An A100-SXM4 (SM80, AMD Ryzen 5 5600 host) and an RTX 4090 (SM89, AMD EPYC 7402P host), both on driver 610.57.04, each ran gpucheck ten times, five each with eager and lazy module loading. Every run passed: the 48 corpus kernels gave the same bits as the ptxas versions, separately and in linked cubins of 1, 4, 16 and 48, and 428 further programs matched a CPU evaluation. Those include random programs and the 28-live-value maximum. NaN results count as equal whatever their payload.
+An A100-SXM4 (SM80, AMD Ryzen 5 5600 host, driver 610.57.04), an RTX 4090 (SM89, AMD EPYC 7402P host, driver 610.57.04) and an H100 (SM90, AMD EPYC 9454 host, driver 595.112.13) each ran gpucheck ten times, five each with eager and lazy module loading. Every run passed: the 48 corpus kernels gave the same bits as the ptxas versions, separately and in linked cubins of 1, 4, 16 and 48, and 428 further programs matched a CPU evaluation. Those include random programs and the 28-live-value maximum. NaN results count as equal whatever their payload. Those runs predate constants, fma, min and max. A later round of 450 programs using them matched the CPU four times out of four on an A100, an RTX 4080 and an H100.
 
 Medians in microseconds per kernel, eager loading, compile through first completed launch:
 
-| | A100 compile | load | total | RTX 4090 compile | load | total |
-|---|---:|---:|---:|---:|---:|---:|
-| ptxas cubin, already compiled | 0 | 24.6 | 34.4 | 0 | 27.6 | 35.5 |
-| Spark, one kernel per cubin | 2.6 | 27.9 | 40.3 | 4.0 | 33.8 | 45.7 |
-| Spark, 16 kernels per cubin | 1.2 | 8.1 | 12.8 | 1.8 | 10.5 | 15.6 |
-| Spark, 48 kernels per cubin | 2.3 | 8.3 | 14.0 | 4.3 | 10.5 | 17.9 |
+| | A100 compile | load | total | RTX 4090 compile | load | total | H100 compile | load | total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ptxas cubin, already compiled | 0 | 24.6 | 34.4 | 0 | 27.6 | 35.5 | 0 | 21.1 | 30.2 |
+| Spark, one kernel per cubin | 2.6 | 27.9 | 40.3 | 4.0 | 33.8 | 45.7 | 3.2 | 24.9 | 36.4 |
+| Spark, 16 kernels per cubin | 1.2 | 8.1 | 12.8 | 1.8 | 10.5 | 15.6 | 1.3 | 8.1 | 12.2 |
+| Spark, 48 kernels per cubin | 2.3 | 8.3 | 14.0 | 4.3 | 10.5 | 17.9 | 2.3 | 8.3 | 13.3 |
 
-For single kernels, loading the module costs eight to eleven times as much as compiling. Batching 16 kernels cuts load time per kernel to under a third, and 48 gains nothing more. These are launches of 1,024 threads, so they say little about execution speed on real workloads. Raw rows are in results/hardware.
+For single kernels, loading the module costs about eight to eleven times as much as compiling. Batching 16 kernels cuts load time per kernel to about a third, and 48 gains nothing more. These are launches of 1,024 threads, so they say little about execution speed on real workloads. Raw rows are in results/hardware.
 
-SM90 has not run on a GPU.
 
 ## Run the hardware test
 

@@ -6,14 +6,18 @@ import bootstrap, random, sass
 targets=[int(x) for x in sys.argv[1:]] or [80,89,90]   # python3 test.py 80 runs one target
 def stress(n):
     return ''.join(f'load {i}\n' for i in range(n))+''.join(f'add {0 if i==1 else n+i-2} {i}\n' for i in range(1,n))+f'store 0 {n*2-2}'
-bad=['','load 0','load 32 store 0 0','load -1 store 0 0','load 0 store 8 0','load 0 store 0 1','mul 0 0 store 0 0','load 0 store 0 0 store 0 0','load 0 store 1 0 load 1','load 0 div 0 0 store 0 1',stress(29),'load 0 '*64+'store 0 1']
-good=[('load 31 store 7 0',8),(stress(28),34),('load 0 '*63+'store 0 62',8),('load 1\n'+''.join(f'add {i} {i}\n' for i in range(62))+'store 7 62',8)]
+bad=['','load 0','load 32 store 0 0','load -1 store 0 0','load 0 store 8 0','load 0 store 0 1','mul 0 0 store 0 0','load 0 store 0 0 store 0 0','load 0 store 1 0 load 1','load 0 div 0 0 store 0 1',stress(29),'load 0 '*64+'store 0 1',
+     'const','const x store 0 0','const 1e99 store 0 0','const inf store 0 0','const 0x1p3 store 0 0','const 0x123456789 store 0 0','load 0 fma 0 0 store 0 1','load 0 min 0 1 store 0 1']
+good=[('load 31 store 7 0',8),(stress(28),34),('load 0 '*63+'store 0 62',8),('load 0 load 1 const 1.5 const -2e-3 const 0x7fc00000 fma 0 2 3 min 5 1 max 6 4 store 0 7',11),('load 1\n'+''.join(f'add {i} {i}\n' for i in range(62))+'store 7 62',8)]
 def fuzz(rng):
     """Random legal program, including unused values, late loads and high pressure."""
     ops=[];n=0;late=rng.random();reach=rng.choice([3,12,64])
     for _ in range(rng.randint(1,60)):
         if not n or rng.random()<late*.7:ops.append(f'load {rng.randrange(32)}')
-        else:ops.append(f'{rng.choice(["add","sub","mul"])} {rng.randrange(max(0,n-reach),n)} {rng.randrange(max(0,n-reach),n)}')
+        elif rng.random()<.1:ops.append('const '+rng.choice(['1','-0.0','0.1','-2.5e-3','0x7f800000',f'0x{rng.randrange(1<<32):08x}']))
+        else:
+            op=rng.choice(['add','sub','mul','fma','min','max'])
+            ops.append(' '.join([op]+[str(rng.randrange(max(0,n-reach),n)) for _ in range(3 if op=='fma' else 2)]))
         n+=1
     return '\n'.join(ops+[f'store {p} {rng.randrange(n)}' for p in rng.sample(range(8),rng.randint(1,4))])+'\n'
 def checked(src,image,kernel='kernel'):
@@ -36,12 +40,13 @@ with TemporaryDirectory() as d:
     rng=random.Random(5);ran=rejected=caught=linked=0;peak=0
     for sm in targets:
         programs=[tight]+[fuzz(rng) for _ in range(400)]
+        fits=[] # a batch rejects everything if one program is over the register limit
         for j,src in enumerate(programs):
             path.write_text(src)
             p=run(['./spark',f'sm{sm}.pack',path,out],capture_output=True,text=True)
             if p.returncode:
                 assert 'register pressure' in p.stderr and j,(src,p.stderr);rejected+=1;continue
-            ins,width=checked(src,out.read_bytes());ran+=1
+            fits.append(src);ins,width=checked(src,out.read_bytes());ran+=1
             top=max(5,*(r for i in ins for r in (*i.src,i.dst or 0)))
             assert bootstrap.section(out.read_bytes(),'.nv.info')[2][8]==top+3,src;peak=max(peak,width)
             # The checker must notice each needed wait going missing.
@@ -50,6 +55,7 @@ with TemporaryDirectory() as d:
                     try:sass.check(ins[:n]+[i._replace(wait=0)]+ins[n+1:],sass.Terms())
                     except ValueError:caught+=1
                     else:raise AssertionError(('missing wait not caught',n,src))
+        programs=fits
         # One cubin for all of them: same instructions as separate compilation, own registers and exit.
         paths=[Path(d)/f'{j}.ir' for j in range(len(programs))]
         for p,src in zip(paths,programs):p.write_text(src)

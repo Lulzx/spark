@@ -16,10 +16,18 @@ static double delta(Clock::time_point a, Clock::time_point b){
 static void evaluate(const string& src,vector<float>& data){
     Program p(src);vector<vector<float>> v(p.n,vector<float>(1024));
     for(int i=0;i<p.n;i++){
-        auto [k,a,b]=p.ops[i];
+        auto& o=p.ops[i];const char k=o.kind;const int a=k=='l'||k=='s'?o.imm:o.src[0],b=k=='s'?o.src[0]:o.src[1];
+        float constant;memcpy(&constant,&o.imm,4);
         for(int t=0;t<1024;t++){
             if(k=='l')v[i][t]=data[a*1024+t];
             else if(k=='s')data[(32+a)*1024+t]=v[b][t];
+            else if(k=='c')v[i][t]=constant;
+            else if(k=='f')v[i][t]=fmaf(v[a][t],v[b][t],v[o.src[2]][t]);
+            else if(k=='m'||k=='M'){ // the number if one side is NaN, and -0 < +0
+                float x=v[a][t],y=v[b][t];
+                bool first=isnan(y)||(!isnan(x)&&(x==y?signbit(x)==(k=='m'):(x<y)==(k=='m')));
+                v[i][t]=first?x:y;
+            }
             else v[i][t]=k=='+'?v[a][t]+v[b][t]:k=='-'?v[a][t]-v[b][t]:v[a][t]*v[b][t];
         }
     }
