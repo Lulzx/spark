@@ -63,7 +63,7 @@ struct Program {
             float f=strtof(text,&end);check(end==text+w.size()&&f-f==0,"bad constant");
             unsigned v;memcpy(&v,&f,4);return v;
         };
-        auto use=[&](int id){check(id<values,"undefined SSA value");last[id]=n;};
+        auto use=[&](int id){check(id<values,"undefined SSA value");};
         unsigned stores=0;
         for(;;){
             auto op=word();if(op.empty())break;
@@ -88,11 +88,23 @@ struct Program {
                 else if(op=="min")sources('m',2);
                 else if(op=="max")sources('M',2);
                 else check(false,"unknown opcode");
-                last[n]=n;values++;
+                values++;
             }
             ops[n++]=o;
         }
         check(stores,"missing store");
+        // Drop operations no store depends on. An unused load costs a trip to memory.
+        bool live[64]={};int to[64],m=0;
+        for(int i=n;i--;){
+            live[i]|=ops[i].kind=='s';
+            if(live[i])for(int j=0;j<ops[i].n;j++)live[ops[i].src[j]]=true;
+        }
+        for(int i=0;i<n;i++)if(live[i]){
+            Op o=ops[i];
+            for(int j=0;j<o.n;j++){o.src[j]=to[o.src[j]];last[o.src[j]]=m;}
+            to[i]=m;ops[m++]=o;
+        }
+        n=m;
     }
     // Would emitting every load first stay within the 28 working registers?
     // Nothing but loads moves, so last[] is valid for either order.
@@ -106,7 +118,6 @@ struct Program {
                 live-=!repeated&&last[o.src[j]]==i;
             }
             peak=max(peak,++live);
-            if(last[i]==i)live--;
         }
         return peak<=28;
     }
@@ -265,15 +276,17 @@ struct Pack {
                     unread|=3u<<pair[j]|1u<<d[4];
                 }
             }
-            for(int j=0;j<g;j++){
-                const int i=order[at+j];
-                if(pair[j]!=2)freeMask|=(k=='l'?2u:3u)<<pair[j];
-                if(k=='l'&&p.last[i]==i)freeMask|=1u<<reg[i];
-            }
+            for(int j=0;j<g;j++)if(pair[j]!=2)freeMask|=(k=='l'?2u:3u)<<pair[j];
             return g;
         };
+        // Arithmetic has a fixed latency: four cycles to a reader in the same unit, five to
+        // one in another. Each instruction is emitted with six, and the next arithmetic
+        // instruction shortens that to what its own operands need.
+        enum{FP,OTHER};
+        unsigned char* last=nullptr;int lastUnit=FP,clock=0,ready[2][32]={};
         for(int at=0;at<p.n;at++){
-            int i=order[at];
+            const int i=order[at];
+            if(p.ops[i].kind=='l'||p.ops[i].kind=='s')last=nullptr;
             if(p.arrays&&(p.ops[i].kind=='l'||p.ops[i].kind=='s')){at+=run(at)-1;continue;}
             auto& o=p.ops[i];const char k=o.kind;
             int from[3];unsigned reads=0,writes=0;
@@ -298,18 +311,25 @@ struct Pack {
                 d[2]=dst;
                 if(k=='c')memcpy(d+4,&o.imm,4);else{d[3]=from[0];d[4]=from[1];}
                 if(k=='f')d[8]=from[2];
-                d[13]=0xec;d[14]=0x0f;d[15]=0; // six cycles for producer -> consumer
+                d[13]=0xcc;d[14]=0x0f;d[15]=0;
+                const int unit=k=='m'||k=='M'||k=='c'?OTHER:FP;
+                if(last){
+                    int gap=sm>80&&unit==FP&&lastUnit==FP?1:2; // closest ptxas issues them
+                    for(unsigned m=reads|writes;m;m&=m-1)gap=max(gap,ready[unit][__builtin_ctz(m)]-clock);
+                    last[13]=(last[13]&~0x3e)|gap<<1|(gap<3)<<5; // the top bit is a hint ptxas gives for short waits
+                    clock+=gap;
+                }else{clock=0;memset(ready,0,sizeof ready);} // six cycles cover every result so far
+                ready[unit][dst]=clock+(k=='c'?5:4);ready[!unit][dst]=clock+5;
+                last=d;lastUnit=unit;
             }
-            // Sources need their data. A destination can also still be owed to an
-            // unused load whose register was recycled.
+            // Sources need their data.
             drain(d,reads,writes);
             if(k=='l'){
                 unsigned bar=signal(1u<<dst)<<6; // write barrier index, bits 110..112
                 d[13]=(d[13]&0x3f)|(bar&0xc0);d[14]=(d[14]&0xfe)|(bar>>8);
             }
-            if(k!='s'&&p.last[i]==i)freeMask|=1u<<dst;
         }
-        drain(emit(138),~0u,0); // only loads nobody used are still outstanding here
+        emit(138);
         emit(139);
         // The hardware keeps two registers of the allocation for itself. ptxas always
         // declares them, and without them the top registers are illegal to touch.
@@ -317,8 +337,8 @@ struct Pack {
         return pc-2;
     }
     static void schedule(unsigned char* d,unsigned stall,unsigned write,unsigned read,unsigned wait){
-        // The bit after the stall count is set for short stalls. Together with a long
-        // one it is an undefined encoding, and the GPU does not wait.
+        // The bit after the stall count is a scheduling hint. Together with a stall over
+        // eight it is an undefined encoding, and the GPU does not wait.
         const unsigned brief=stall<=8;
         uint32_t w;memcpy(&w,d+12,4);
         w=(w&0x1ff)|(stall|brief<<4|write<<5|read<<8|wait<<11)<<9;memcpy(d+12,&w,4);

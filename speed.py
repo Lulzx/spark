@@ -10,7 +10,7 @@ def programs():
     yield 'sum12',''.join(f'load {i}\n' for i in range(12))+'add 0 1\n'+''.join(f'add {i+10} {i}\n' for i in range(2,12))+'store 0 22\n'
     yield 'outputs8','load 0\nload 1\n'+''.join(f'{op} {a} {b}\n' for op,a,b in [('add',0,1),('sub',0,1),('mul',0,1),('min',0,1),('max',0,1),('mul',2,3),('mul',4,2),('mul',4,3)])+''.join(f'store {i} {i+2}\n' for i in range(8))
     # a long dependent chain: arithmetic dominates memory
-    yield 'chain','load 0\nload 1\n'+''.join(f'fma {i-1} {i-1} 1\n' for i in range(2,62))+'store 0 61\n'
+    yield 'chain','load 0\nload 1\n'+'fma 0 0 1\n'+''.join(f'fma {i-1} {i-1} 1\n' for i in range(3,62))+'store 0 61\n'
 def body(src):
     """PTX for the value operations. v<i> is input i and x<i> is value i."""
     out=['.reg .f32 x<64>;'];k=0

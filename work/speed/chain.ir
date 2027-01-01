@@ -1,7 +1,7 @@
 arrays
 load 0
 load 1
-fma 1 1 1
+fma 0 0 1
 fma 2 2 1
 fma 3 3 1
 fma 4 4 1

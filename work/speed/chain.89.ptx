@@ -14,7 +14,7 @@ ld.global.f32 v1,[a1];
 .reg .f32 x<64>;
 mov.f32 x0,v0;
 mov.f32 x1,v1;
-fma.rn.f32 x2,x1,x1,x1;
+fma.rn.f32 x2,x0,x0,x1;
 fma.rn.f32 x3,x2,x2,x1;
 fma.rn.f32 x4,x3,x3,x1;
 fma.rn.f32 x5,x4,x4,x1;
