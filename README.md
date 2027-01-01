@@ -46,6 +46,18 @@ Loads overlap. All loads are emitted first when that fits in the 28 working regi
 
 sass.py holds a static model of the register timing. Assuming every load takes 500 cycles, the median corpus kernel takes 1.14 times the modelled cycles of the ptxas version (1.49 times at 100 cycles, 1.07 at 1000). The model ignores caches, bandwidth and contention between warps. Mean register count is 11.3, against 13.8 for ptxas. Hardware issue rules, control bits and resource metadata remain unverified on a device.
 
+## Many kernels in one cubin
+
+```sh
+ls work/80/k*.ir | ./spark sm80.pack --link batch.cubin
+```
+
+Input paths come from stdin, one per line. The kernels are named kernel_0000, kernel_0001 and so on in input order, up to 9999, and each has the same ABI as a single kernel. In process, call pack.compile with a vector of sources. One invalid program rejects the whole batch.
+
+The container is built from sections of the seed already in each pack. Text is trimmed to each kernel's length, so the 48 corpus kernels take about 1.9 KB each on SM80 instead of 4.8 KB in separate files. Compiling and linking them took about 1 µs per kernel on an Apple Silicon Mac, and that stayed flat up to 4,800 kernels.
+
+linkcheck extracts the instructions from real ptxas cubins with 1, 2, 3 and 48 kernels, runs them through the Spark linker, and requires the result to equal the ptxas file byte for byte. linkrefs.py regenerates those references. Run make test for this and the other offline tests. No driver has loaded a linked cubin yet. gpucheck measures whether batching reduces load time per kernel.
+
 ## Reproduce the experiment
 
 Measured on Linux x86-64 AMD EPYC 9V74, GCC 14.2, Python 3.12.16, NumPy 2.3.5, ptxas and NVIDIA PTX Compiler 12.9.86, nvdisasm 12.9.88. Put the CUDA binaries on PATH. Set CUDA to the toolkit root and NVLIB to the actual static archive if needed. The examples assume installed headers in the toolkit include directory. Reproduction overwrites work/ and result CSV files. Use a fresh copy to preserve the original run.
@@ -59,7 +71,7 @@ python3 bench.py
 python3 verify.py
 ```
 
-The saved work tree includes all 48 IR inputs per target, PTX, native output (.native), ptxas (.ref), NVIDIA library (.lib), and disassembly. The .native files come from the current compiler and have no nvdisasm dumps yet. Use python3 verify.py --decode to check them without NVIDIA tools. That mode reads them with sass.py, after confirming sass.py reproduces the archived nvdisasm text of every .ref file. With nvdisasm installed, run python3 verify.py to dump and check everything fresh. --reuse-dumps then repeats the check from those dumps. test.py covers limits, error handling and random programs, and confirms that removing any needed barrier wait is detected. The supplied packs are tied to the pinned toolchain. Do not use other versions without auditing layouts.
+The saved work tree includes all 48 IR inputs per target, PTX, native output (.native), ptxas (.ref), NVIDIA library (.lib), and disassembly. Use python3 verify.py --reuse-dumps to check the archived traces without running nvdisasm, and the default to disassemble fresh after any rebuild. Without NVIDIA tools, --decode checks rebuilt output with sass.py, after confirming sass.py reproduces the archived nvdisasm text of every .ref file. test.py covers limits, error handling and random programs, and confirms that removing any needed barrier wait is detected. The supplied packs are tied to the pinned toolchain. Do not use other versions without auditing layouts.
 
 bench.py fixes seed 8271493 and generates 48 distinct expression DAGs after pack creation. The same 48 run on each target. There are 5–60 operations, 2–12 loads and 1–4 stores. Intermediate values can be reused, loads can occur after arithmetic, and sources may coincide. This is synthetic, template-held-out coverage. The same deterministic cases were used during development and final verification, not a blind test or a representative application workload.
 
@@ -89,4 +101,4 @@ CUDA_MODULE_LOADING=EAGER CUDA_DISABLE_PTX_JIT=1 ./gpucheck > eager.csv
 CUDA_MODULE_LOADING=LAZY CUDA_DISABLE_PTX_JIT=1 ./gpucheck > lazy.csv
 ```
 
-The test chooses the first visible SM80, SM89 or SM90 device, warms its context, alternates order, launches one block of 1024 threads and checks all 40 planes against ptxas output. The Spark total includes online compilation to first synchronized completion. The prebuilt reference total starts with a ready cubin. Initial transfers, result readback and unloading are outside total. Use only successful runs. This is a differential smoke test, not a throughput benchmark.
+The test chooses the first visible SM80, SM89 or SM90 device, warms its context, alternates order, launches one block of 1024 threads and checks all 40 planes against ptxas output. The Spark total includes online compilation to first synchronized completion. The prebuilt reference total starts with a ready cubin. Initial transfers, result readback and unloading are outside total. Use only successful runs. The batch1, batch4, batch16 and batch48 rows pack that many kernels into one cubin, and their columns are totals for the batch. This is a differential smoke test, not a throughput benchmark.

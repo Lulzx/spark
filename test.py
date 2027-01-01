@@ -1,7 +1,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run
+import sys
 import bootstrap, random, sass
+targets=[int(x) for x in sys.argv[1:]] or [80,89,90]   # python3 test.py 80 runs one target
 def stress(n):
     return ''.join(f'load {i}\n' for i in range(n))+''.join(f'add {0 if i==1 else n+i-2} {i}\n' for i in range(1,n))+f'store 0 {n*2-2}'
 bad=['','load 0','load 32 store 0 0','load -1 store 0 0','load 0 store 8 0','load 0 store 0 1','mul 0 0 store 0 0','load 0 store 0 0 store 0 0','load 0 store 1 0 load 1','load 0 div 0 0 store 0 1',stress(29),'load 0 '*64+'store 0 1']
@@ -14,8 +16,8 @@ def fuzz(rng):
         else:ops.append(f'{rng.choice(["add","sub","mul"])} {rng.randrange(max(0,n-reach),n)} {rng.randrange(max(0,n-reach),n)}')
         n+=1
     return '\n'.join(ops+[f'store {p} {rng.randrange(n)}' for p in rng.sample(range(8),rng.randint(1,4))])+'\n'
-def checked(src,image):
-    terms=sass.Terms();ins=sass.decode(image)
+def checked(src,image,kernel='kernel'):
+    terms=sass.Terms();ins=sass.decode(image,kernel)
     out,_,peak=sass.check(ins,terms)
     assert out==sass.expected(src,terms),src
     return ins,peak
@@ -23,16 +25,16 @@ def checked(src,image):
 tight='load 0\n'+''.join(f'load {i%32}\nadd {2*i-2} {2*i-1}\n' for i in range(1,31))+'store 0 60\n'
 with TemporaryDirectory() as d:
     path=Path(d)/'test.ir';out=Path(d)/'out'
-    for sm in [80,89,90]:
+    for sm in targets:
         for src,n in good+[(x,0) for x in bad]:
             path.write_text(src)
             p=run(['./spark',f'sm{sm}.pack',path,out],capture_output=True)
             assert p.returncode==(0 if n else 1),(src,p.stderr)
             if n:
                 assert bootstrap.section(out.read_bytes(),'.nv.info')[2][8]==n
-    print('PASS: 12 valid and 36 invalid boundary cases')
-    rng=random.Random(5);ran=rejected=caught=0;peak=0
-    for sm in [80,89,90]:
+    print(f'PASS: {len(good)*len(targets)} valid and {len(bad)*len(targets)} invalid boundary cases')
+    rng=random.Random(5);ran=rejected=caught=linked=0;peak=0
+    for sm in targets:
         programs=[tight]+[fuzz(rng) for _ in range(400)]
         for j,src in enumerate(programs):
             path.write_text(src)
@@ -46,4 +48,22 @@ with TemporaryDirectory() as d:
                     try:sass.check(ins[:n]+[i._replace(wait=0)]+ins[n+1:],sass.Terms())
                     except ValueError:caught+=1
                     else:raise AssertionError(('missing wait not caught',n,src))
+        # One cubin for all of them: same instructions as separate compilation, own registers and exit.
+        paths=[Path(d)/f'{j}.ir' for j in range(len(programs))]
+        for p,src in zip(paths,programs):p.write_text(src)
+        def link(files):return run(['./spark',f'sm{sm}.pack','--link',out],input='\n'.join(map(str,files)),capture_output=True,text=True)
+        assert link(paths).returncode==0
+        image=out.read_bytes();regs=bootstrap.section(image,'.nv.info')[2]
+        for j,(p,src) in enumerate(zip(paths,programs)):
+            name=f'kernel_{j:04}';ins,_=checked(src,image,name)
+            assert run(['./spark',f'sm{sm}.pack',p,out],capture_output=True).returncode==0
+            one=out.read_bytes()
+            assert ins==sass.decode(one)
+            assert regs[24*j+8]==bootstrap.section(one,'.nv.info')[2][8]
+            local=bootstrap.section(image,'.nv.info.'+name)[2];at=local.index(bytes.fromhex('041c0400'))+4
+            assert int.from_bytes(local[at:at+4],'little')==16*(len(ins)+sass.BODY-1)
+        assert link([]).returncode==1
+        path.write_text(bad[2]);assert link([paths[0],path]).returncode==1
+        linked+=len(paths)
+    print(f'PASS: {linked} kernels in {len(targets)} cubins match separate compilation')
     print(f'PASS: {ran} random programs ({rejected} over the register limit), up to {peak} loads in flight, {caught} removed waits caught')

@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -80,9 +81,15 @@ struct Program {
     }
 };
 
+// One kernel's finished instructions, before they are placed in a container.
+struct Body{Bytes text;unsigned exit,regs;};
+
 struct Pack {
     unsigned sm,start,slots,regA,regB,exitPos;
     Bytes base;
+    // Seed sections that link() repeats per kernel, and the fields it patches in them.
+    Bytes frame,info,kernelInfo,callgraph,action;
+    size_t constSize=0,frameExit=0,infoConst=0,infoExit=0;
     explicit Pack(const string& path){
         Bytes raw=readFile(path);check(raw.size()>24,"short pack");
         unsigned hdr[6];memcpy(hdr,raw.data(),24);
@@ -91,16 +98,43 @@ struct Pack {
         check((sm==80||sm==89||sm==90)&&slots>=141&&slots<=256&&
               start+16ull*slots<=base.size()&&regA<base.size()&&regB<base.size()&&
               exitPos+4ull<=base.size(),"invalid pack");
+        frame=section(".debug_frame");info=section(".nv.info");
+        kernelInfo=section(".nv.info.kernel");callgraph=section(".nv.callgraph");
+        if(sm<90)action=section(".nv.rel.action");
+        constSize=section(".nv.constant0.kernel").size();
+        const unsigned seedExit=138*16; // stencil 138 is the seed's EXIT
+        unsigned char cbank[]={4,0x0a,8,0},exits[]={4,0x1c,4,0},advance[4];
+        unsigned words=seedExit/4;memcpy(advance,&words,4);
+        frameExit=find(frame,advance,0x54);
+        infoConst=find(kernelInfo,cbank,0)+4;infoExit=find(kernelInfo,exits,0)+4;
+        check(info.size()==36,"unfamiliar .nv.info");
     }
-    Bytes compile(string_view src)const{
+    static size_t find(const Bytes& in,const unsigned char(&key)[4],size_t from){
+        check(from<=in.size(),"unfamiliar seed");
+        auto at=search(in.begin()+from,in.end(),key,key+4);
+        check(in.end()-at>=8||(at!=in.end()&&from),"unfamiliar seed");return at-in.begin();
+    }
+    Bytes section(const string& name)const{
+        auto get=[&](size_t at,auto& v){check(at+sizeof v<=base.size(),"bad seed ELF");memcpy(&v,base.data()+at,sizeof v);};
+        uint64_t headers,names,at,size;uint16_t n,strings;uint32_t label;
+        get(40,headers);get(60,n);get(62,strings);get(headers+64*strings+24,names);
+        for(int i=0;i<n;i++){
+            get(headers+64*i,label);get(headers+64*i+24,at);get(headers+64*i+32,size);
+            check(names+label+name.size()<base.size(),"bad seed ELF");
+            if(memcmp(base.data()+names+label,name.c_str(),name.size()+1))continue;
+            check(at+size<=base.size(),"bad seed ELF");
+            return Bytes(base.begin()+at,base.begin()+at+size);
+        }
+        throw runtime_error("seed lacks "+name);
+    }
+    // Emit prologue, body, EXIT and the trailing self-branch at text. Returns the
+    // slot of EXIT and sets the register count.
+    int emitBody(string_view src,unsigned char* text,unsigned& regs)const{
         Program p(src);
-        Bytes out=base;
-        auto slot=[&](int i){return out.data()+start+16*i;};
-        // Keep the five-instruction thread address prologue and the entry ABI.
-        // The seed has a fixed ELF envelope. The executed body has variable length.
+        memcpy(text,base.data()+start,16*5); // thread address prologue
         int pc=5;
         auto emit=[&](int stencil){
-            check(unsigned(pc)<slots,"text capacity"); auto d=slot(pc++);
+            check(unsigned(pc)<slots,"text capacity"); auto d=text+16*pc++;
             memcpy(d,base.data()+start+16*stencil,16);return d;
         };
         unsigned freeMask=0xfffffff0u; // R0..3 reserved, R2:R3 holds the address
@@ -158,13 +192,173 @@ struct Pack {
             }
             if(k!='s'&&p.last[i]==i)freeMask|=1u<<dst;
         }
-        unsigned exitOffset=16*pc;
         drain(emit(138),~0u); // only loads nobody used are still outstanding here
         emit(139);
-        while(unsigned(pc)<slots)emit(140);
+        regs=(count+1)&~1;
+        return pc-2;
+    }
+    void nops(unsigned char* text,int from,int to)const{
+        for(;from<to;from++)memcpy(text+16*from,base.data()+start+16*140,16);
+    }
+    // One kernel, named "kernel", in the seed's own fixed-size container.
+    Bytes compile(string_view src)const{
+        Bytes out=base;unsigned regs;
+        int exit=emitBody(src,out.data()+start,regs);
+        nops(out.data()+start,exit+2,slots);
+        unsigned exitOffset=16*exit;
         memcpy(out.data()+exitPos,&exitOffset,4);
-        count=(count+1)&~1;
-        out[regA]=out[regB]=count;
+        out[regA]=out[regB]=regs;
+        return out;
+    }
+    // Many kernels in one cubin, named kernel_0000, kernel_0001, ... in input order.
+    Bytes compile(const vector<string_view>& sources)const{
+        vector<Body> bodies;bodies.reserve(sources.size());
+        vector<unsigned char> text(16*slots);
+        for(auto src:sources){
+            unsigned regs;int exit=emitBody(src,text.data(),regs);
+            int end=(exit+2+8+7)&~7; // ptxas leaves at least 8 NOPs, then aligns to 128 bytes
+            check(unsigned(end)<=slots,"text capacity");
+            nops(text.data(),exit+2,end);
+            bodies.push_back({Bytes(text.begin(),text.begin()+16*end),16u*exit,regs});
+        }
+        return link(bodies);
+    }
+    // Build the container ptxas would: given ptxas's own instructions this returns
+    // ptxas's file byte for byte (linkcheck.cpp), including its reversed kernel order.
+    Bytes link(const vector<Body>& bodies)const{
+        const unsigned n=bodies.size();const bool hopper=sm>=90;
+        check(n>=1&&n<=9999,"a cubin holds 1 to 9999 kernels");
+        // Section and symbol numbering. p counts kernels in file order.
+        const unsigned graphS=6+n,relS=hopper?7+n:8+n,textS=hopper?8+n:9+2*n,
+                       sharedS=8+2*n,constS=hopper?9+2*n:9+n,sections=9+3*n;
+        const unsigned frameY=hopper?n+3:2*n+1,funcY=hopper?n+5:2*n+4,
+                       symbols=(hopper?2*n+5:2*n+4)+n;
+        auto constY=[&](unsigned p){return hopper?2*n+5+p:2+2*p;};
+        size_t code=0;for(auto& b:bodies)code+=b.text.size();
+        Bytes out;
+        out.reserve(2048+code+n*(1024+constSize+frame.size()+kernelInfo.size()));
+        auto raw=[&](const void* d,size_t k){auto c=(const unsigned char*)d;out.insert(out.end(),c,c+k);};
+        auto put=[&](size_t at,auto v){memcpy(out.data()+at,&v,sizeof v);};
+        auto align=[&](size_t a){out.resize((out.size()+a-1)/a*a);};
+        struct Header{uint32_t name,type;uint64_t flags,addr,offset,size;uint32_t link,info;uint64_t align,entry;};
+        struct Symbol{uint32_t name;uint8_t info,other;uint16_t section;uint64_t value,size;};
+        struct Segment{uint32_t type,flags;uint64_t offset,va,pa,file,memory,align;};
+        static_assert(sizeof(Header)==64&&sizeof(Symbol)==24&&sizeof(Segment)==56);
+        vector<Header> sh(sections);vector<Symbol> sy(symbols);
+        raw(base.data(),64);
+
+        // String tables. Both list every name ptxas considers, used or not.
+        size_t table=0;
+        auto str=[&](const char* s){uint32_t at=out.size()-table;raw(s,strlen(s)+1);return at;};
+        vector<array<char,12>> names(n);
+        for(unsigned p=0;p<n;p++)snprintf(names[p].data(),12,"kernel_%04u",(n-1-p)%10000);
+        auto of=[&](const char* prefix,unsigned p){
+            uint32_t at=out.size()-table;raw(prefix,strlen(prefix));raw(names[p].data(),12);return at;
+        };
+        auto open=[&](unsigned i,uint32_t type,uint64_t flags,uint64_t a,uint32_t link,uint32_t info,uint64_t entry){
+            align(a);auto& h=sh[i];h.type=type;h.flags=flags;h.offset=out.size();h.link=link;h.info=info;h.align=a;h.entry=entry;
+        };
+        auto close=[&](unsigned i){sh[i].size=out.size()-sh[i].offset;};
+        for(int t:{1,2}){
+            const bool symbolNames=t==2;
+            open(t,3,0,1,0,0,0);table=out.size();
+            str("");uint32_t at[3];
+            at[0]=str(".shstrtab");at[1]=str(".strtab");at[2]=str(".symtab");str(".symtab_shndx");
+            uint32_t infoName=str(".nv.info");
+            if(!symbolNames){for(int i=0;i<3;i++)sh[1+i].name=at[i];sh[5].name=infoName;}
+            auto constName=[&](unsigned p){
+                auto x=of(".nv.constant0.",p);
+                if(symbolNames)sy[constY(p)].name=x;else sh[constS+p].name=x;
+            };
+            for(unsigned p=0;p<n;p++){
+                auto x=of(".text.",p);
+                if(symbolNames)sy[hopper?(p?3+p:1):1+2*p].name=x;else sh[textS+p].name=x;
+                x=of(".nv.info.",p);if(!symbolNames)sh[6+p].name=x;
+                of(".nv.shared.",p);
+                if(!hopper){
+                    if(symbolNames){of(".rel.nv.constant0.",p);constName(p);}
+                    else{constName(p);of(".rel.nv.constant0.",p);}
+                }else if(!p){
+                    if(symbolNames)sy[2].name=str(".nv.reservedSmem.offset0");
+                    x=str(".nv.shared.reserved.0");
+                    if(symbolNames)sy[3].name=str("__nv_reservedSMEM_offset_0_alias");else sh[sharedS].name=x;
+                }
+            }
+            auto frameName=str(".debug_frame"),rel=str(".rel.debug_frame"),rela=str(".rela.debug_frame"),graph=str(".nv.callgraph");
+            str(".nv.prototype");
+            uint32_t act=hopper?0:str(".nv.rel.action");
+            if(symbolNames){
+                sy[frameY].name=frameName;sy[frameY+1].name=graph;if(!hopper)sy[frameY+2].name=act;
+                for(unsigned p=0;p<n;p++)sy[funcY+p].name=of("",p);
+            }else{
+                sh[4].name=frameName;sh[graphS].name=graph;sh[relS].name=hopper?rela:rel;
+                if(!hopper)sh[7+n].name=act;
+            }
+            if(hopper)for(unsigned p=0;p<n;p++)constName(p);
+            close(t);
+            if(hopper&&!symbolNames)out.resize(out.size()+14+29*n); // slack ptxas leaves here
+        }
+
+        auto local=[&](unsigned i,unsigned section){sy[i].info=3;sy[i].section=section;};
+        for(unsigned p=0;p<n;p++){
+            local(hopper?(p?3+p:1):1+2*p,textS+p);local(constY(p),constS+p);
+            auto& f=sy[funcY+p];f.info=0x12;f.other=0x10;f.section=textS+p;f.size=bodies[n-1-p].text.size();
+        }
+        local(frameY,4);local(frameY+1,graphS);
+        if(hopper){sy[2].info=0x21;sy[2].size=4;sy[3].info=0x20;sy[3].other=0xa0;sy[3].section=sharedS;}
+        else local(frameY+2,7+n);
+        open(3,2,0,8,2,funcY,24);raw(sy.data(),24*symbols);close(3);
+
+        open(4,1,0,1,0,0,0);
+        for(unsigned p=0;p<n;p++){
+            auto& b=bodies[n-1-p];size_t at=out.size();raw(frame.data(),frame.size());
+            put(at+0x3c,uint64_t(p*frame.size())); // FDE -> its CIE
+            put(at+0x4c,uint64_t(b.text.size()));put(at+frameExit,uint32_t(b.exit/4));
+        }
+        close(4);
+        open(5,0x70000000,0,4,3,0,0);
+        for(unsigned p=n;p--;){ // register count, frame size
+            size_t at=out.size();raw(info.data(),24);
+            put(at+4,funcY+p);put(at+8,uint32_t(bodies[n-1-p].regs));put(at+16,funcY+p);
+        }
+        for(unsigned p=0;p<n;p++){size_t at=out.size();raw(info.data()+24,12);put(at+4,funcY+p);} // minimum stack
+        close(5);
+        for(unsigned p=0;p<n;p++){
+            open(6+p,0x70000000,0x40,4,3,textS+p,0);
+            size_t at=out.size();raw(kernelInfo.data(),kernelInfo.size());
+            put(at+infoConst,constY(p));put(at+infoExit,uint32_t(bodies[n-1-p].exit));close(6+p);
+        }
+        open(graphS,0x70000001,0,4,3,0,8);raw(callgraph.data(),callgraph.size());close(graphS);
+        if(!hopper){open(7+n,0x7000000b,0,8,0,0,8);raw(action.data(),action.size());close(7+n);}
+        open(relS,hopper?4:9,0x40,8,3,4,hopper?24:16);
+        for(unsigned p=n;p--;){
+            uint64_t rel[3]={p*frame.size()+0x44,uint64_t(funcY+p)<<32|2,0};raw(rel,hopper?24:16);
+        }
+        close(relS);
+        auto constants=[&]{for(unsigned p=0;p<n;p++){
+            open(constS+p,1,0x42,4,0,textS+p,0);out.resize(out.size()+constSize);close(constS+p);
+        }};
+        if(!hopper)constants();
+        for(unsigned p=0;p<n;p++){
+            auto& b=bodies[n-1-p];
+            open(textS+p,1,6,128,3,(hopper?0:b.regs<<24)|(funcY+p),0);raw(b.text.data(),b.text.size());close(textS+p);
+        }
+        if(hopper){open(sharedS,8,3,1,0,0,0);constants();}
+
+        align(8);
+        uint64_t headers=out.size(),segments=headers+64*sections;
+        auto first=[&](unsigned i){return sh[i].offset;};
+        auto end=[&](unsigned i){return sh[i].offset+sh[i].size;};
+        vector<Segment> ph;
+        auto segment=[&](uint32_t type,uint32_t flags,uint64_t at,uint64_t size){ph.push_back({type,flags,at,0,0,size,size,8});};
+        const uint64_t phSize=56*(hopper?5:3);
+        segment(6,hopper?4:5,segments,phSize);
+        if(hopper){
+            segment(1,4,segments,phSize);segment(1,5,first(textS),end(textS+n-1)-first(textS));
+            segment(1,6,first(sharedS),0);segment(1,4,first(constS),end(constS+n-1)-first(constS));
+        }else{segment(1,5,first(constS),end(textS+n-1)-first(constS));segment(1,5,segments,phSize);}
+        raw(sh.data(),64*sections);raw(ph.data(),phSize);
+        put(32,segments);put(40,headers);put(60,uint16_t(sections));
         return out;
     }
 };
@@ -184,7 +378,9 @@ static Bytes nvcompile(string_view src,unsigned sm){
 }
 #endif
 int main(int argc,char**argv)try{
-    check(argc==4||argc==5,"usage: spark PACK INPUT OUTPUT [REPS] (batch reads input/output pairs from stdin)");
+    check(argc==4||argc==5,"usage: spark PACK INPUT OUTPUT [REPS]\n"
+          "       spark PACK --batch - [REPS]      input/output path pairs on stdin\n"
+          "       spark PACK --link OUTPUT [REPS]  input paths on stdin, one cubin with kernel_0000...");
     Pack pack(argv[1]);
     auto one=[&](string in,string out,int reps){
         auto input=readFile(in);string src(input.begin(),input.end());Bytes image;
@@ -204,6 +400,23 @@ int main(int argc,char**argv)try{
         save(out,image);
     };
     int reps=argc==5?stoi(argv[4]):1;
+#ifndef NVPTX
+    if(string(argv[2])=="--link"){
+        vector<string> texts;string path;
+        while(cin>>path){auto b=readFile(path);texts.emplace_back(b.begin(),b.end());}
+        vector<string_view> sources(texts.begin(),texts.end());Bytes image;
+        check(reps>=1&&reps<=10000,"invalid repetition count");
+        for(int i=0;i<reps;i++){
+            auto t=Clock::now();
+            auto b=pack.compile(sources);
+            auto ns=chrono::duration_cast<chrono::nanoseconds>(Clock::now()-t).count();
+            if(i)check(image==b,"inconsistent image");
+            image=std::move(b);
+            cout<<sources.size()<<" kernels,"<<i<<','<<ns<<','<<image.size()<<'\n';
+        }
+        save(argv[3],image);return 0;
+    }
+#endif
     if(string(argv[2])=="--batch"){string a,b;while(cin>>a>>b)one(a,b,reps);}
     else one(argv[2],argv[3],reps);
     return 0;

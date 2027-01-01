@@ -10,9 +10,9 @@ NAMES={0x981:'LDG',0x986:'STG',0x221:'FADD',0x220:'FMUL',0x94d:'EXIT',0x918:'NOP
 BODY=5          # the address prologue occupies the first five slots
 ALU_LATENCY=4   # shortest FADD/FMUL producer->consumer distance seen in ptxas output
 
-def decode(image):
+def decode(image,kernel='kernel'):
     """Instructions from the end of the prologue through EXIT."""
-    code=section(image,'.text.kernel')[2];out=[]
+    code=section(image,'.text.'+kernel)[2];out=[]
     for i in range(16*BODY,len(code),16):
         w=int.from_bytes(code[i:i+16],'little')
         bits=lambda at,n:w>>at&((1<<n)-1)

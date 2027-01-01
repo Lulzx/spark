@@ -1,5 +1,6 @@
 /spark
 /nvbench
 /gpucheck
+/linkcheck
 __pycache__/
 .DS_Store
