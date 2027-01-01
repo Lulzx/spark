@@ -20,6 +20,7 @@ temporary arrays for each operation.
 | Application | Example |
 | --- | --- |
 | Databases and dataframes | Fuse arithmetic on several columns into one computed column |
+| Symbolic regression and feature engineering | [Evaluate candidate formulas](demos/search.py) against the same dataset |
 | Scientific and financial computing | Evaluate a user-defined formula for each sample or scenario |
 | Sensors and imaging | Apply per-sensor calibration or adjust pixel contrast and brightness |
 | Machine learning and LLM inference | Apply bias, scaling and clamping to the output of a matrix multiplication |
@@ -124,6 +125,39 @@ and kernel execution times were within 3.4% of NVIDIA's.
 Spark starts from a smaller IR than PTX. Five of the six programs are
 primarily memory-bandwidth limited. See the [methodology and per-program
 results](docs/DETAILS.md#hardware-results) and [raw measurements](results/speed).
+
+### What the speedups mean
+
+**When formulas change frequently, compilation time matters.** On the RTX 4090
+host, compiling the [polynomial benchmark](benchmarks/inputs/polynomial.ir)
+took 16.55 µs with Spark and 5.19 ms with NVIDIA's PTX compiler. At those
+rates, compiling 100,000 similarly sized candidates sequentially with no cache
+hits would take about **1.66 seconds versus 8.6 minutes**. This estimate
+excludes generating formulas, loading modules and evaluating candidates.
+
+**When kernels are reused, fusion matters.** In the [RTX 4090 demos](demos/README.md#gpu-comparison),
+Spark ran each formula in one kernel. Eager CuPy launched several. The table
+shows measured warm calls and projects the time saved over one million
+sequential calls at the same input size.
+
+| Expression | Elements | Eager CuPy | Spark | Speedup | Estimated time saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Three-column projection | 8,193 | 13.57 µs | 11.27 µs | 1.20× | 2.30 s |
+| Image contrast | 131,841 | 26.79 µs | 8.84 µs | 3.03× | 17.95 s |
+| Bias, scale and ReLU6 | 65,600 | 16.17 µs | 9.39 µs | 1.72× | 6.78 s |
+| Rolling signal | 16,385 | 19.86 µs | 9.61 µs | 2.07× | 10.25 s |
+| Polynomial evaluation | 4,097 | 24.475 µs | 8.455 µs | 2.89× | 16.02 s |
+
+Inputs were already on the GPU. These [measurements](results/demos/rtx4090.csv)
+exclude compilation, module loading, transfers and surrounding application
+work. For a single call, setup can outweigh the time saved.
+
+**Whole-application savings depend on where time goes.** If an expression
+accounts for 15 minutes of a one-hour job and runs 3× faster, the job takes
+50 minutes. At a hypothetical $100,000 per month for that workload, this
+would save about $16,667 per month if billing scales directly with runtime.
+On a fixed GPU budget, the same time savings could instead let you run 20%
+more jobs.
 
 ## Scope and validation
 
