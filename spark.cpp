@@ -12,6 +12,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 #ifdef NVPTX
 #include <nvPTXCompiler.h>
@@ -24,7 +25,7 @@ static Bytes readFile(const string &path){
     ifstream f(path,ios::binary); check(f.good(),"cannot open input");
     return Bytes(istreambuf_iterator<char>(f),{});
 }
-static void save(const string& path,const Bytes& bytes){
+[[maybe_unused]] static void save(const string& path,const Bytes& bytes){
     ofstream f(path,ios::binary);
     f.write((const char*)bytes.data(),bytes.size()); f.close(); check(f.good(),"write failed");
 }
@@ -404,8 +405,10 @@ struct Pack {
         out[regA]=out[regB]=meta.regs;
         return out;
     }
+    static constexpr size_t maxKernels=(0xfeff-9)/3; // ELF section limit
     // Many kernels in one cubin, named kernel_0000, kernel_0001, ... in input order.
     Bytes compile(const vector<string_view>& sources)const{
+        check(!sources.empty()&&sources.size()<=maxKernels,"invalid cubin section count");
         vector<Body> bodies;bodies.reserve(sources.size());
         for(auto src:sources)bodies.push_back(emitBody(Program(src)));
         return link(bodies);
@@ -434,7 +437,7 @@ struct Pack {
     Bytes link(const vector<Body>& bodies,bool single=false)const{
         const unsigned n=bodies.size();const bool hopper=sm>=90;
         // ELF reserves section indices from SHN_LORESERVE (0xff00) upward.
-        check(!bodies.empty()&&bodies.size()<=(0xfeff-9)/3,"invalid cubin section count");
+        check(!bodies.empty()&&bodies.size()<=maxKernels,"invalid cubin section count");
         // Section and symbol numbering. p counts kernels in file order.
         const unsigned graphS=6+n,relS=hopper?7+n:8+n,textS=hopper?8+n:9+2*n,
                        sharedS=8+2*n,constS=hopper?9+2*n:9+n,sections=9+3*n;
@@ -601,6 +604,51 @@ static Bytes nvcompile(string_view src,unsigned sm){
     return image;
 }
 #endif
+#ifdef SPARK_LIBRARY
+#include "spark.h"
+
+struct spark_pack { Pack pack; };
+struct spark_image { Bytes bytes; };
+static thread_local char diagnostic[256];
+
+// Never propagate a C++ exception across the C boundary, even on allocation failure.
+template<class F> static auto guarded(F f)->decltype(f()){
+    diagnostic[0]=0;
+    try{return f();}
+    catch(const exception& e){snprintf(diagnostic,sizeof diagnostic,"%s",e.what());}
+    catch(...){snprintf(diagnostic,sizeof diagnostic,"unknown compiler failure");}
+    return nullptr;
+}
+spark_pack* spark_open(const char* path){
+    return guarded([&]{
+        check(path,"missing pack path");
+        return new spark_pack{Pack(path)};
+    });
+}
+void spark_close(spark_pack* pack){delete pack;}
+spark_image* spark_compile(const spark_pack* pack,const char* source){
+    return guarded([&]{
+        check(pack&&source,"missing pack or source");
+        return new spark_image{pack->pack.compile(source)};
+    });
+}
+spark_image* spark_link(const spark_pack* pack,const char* const* sources,size_t count){
+    return guarded([&]{
+        check(pack&&sources,"missing pack or sources");
+        check(count&&count<=Pack::maxKernels,"invalid kernel count");
+        vector<string_view> views;views.reserve(count);
+        for(size_t i=0;i<count;i++){
+            check(sources[i],"missing source");
+            views.emplace_back(sources[i]);
+        }
+        return new spark_image{pack->pack.compile(views)};
+    });
+}
+const unsigned char* spark_data(const spark_image* image){return image?image->bytes.data():nullptr;}
+size_t spark_size(const spark_image* image){return image?image->bytes.size():0;}
+void spark_free(spark_image* image){delete image;}
+const char* spark_error(){return diagnostic;}
+#else
 int main(int argc,char**argv)try{
     check(argc==4||argc==5,"usage: spark PACK INPUT OUTPUT [REPS]\n"
           "       spark PACK --batch - [REPS]      input/output path pairs on stdin\n"
@@ -648,3 +696,4 @@ int main(int argc,char**argv)try{
     else one(argv[2],argv[3],reps);
     return 0;
 }catch(const exception& e){cerr<<e.what()<<'\n';return 1;}
+#endif

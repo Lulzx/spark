@@ -64,6 +64,80 @@ Choose the pack for your GPU:
 
 Spark prints the input name, run number, compile time in nanoseconds and output size. Only use packs you trust.
 
+## Embedding Spark
+
+Run `make lib` to build `libspark.so` on Linux or `libspark.dylib` on macOS.
+Keep the library beside [spark.py](spark.py). Python uses the standard library's
+`ctypes`. You can compile in memory without a GPU, CUDA toolkit or subprocess.
+
+```python
+from spark import Compiler
+
+with Compiler("sm80.pack") as compiler:
+    add = "arrays load 0 load 1 add 0 1 store 0 2"
+    square = "arrays load 0 mul 0 0 store 0 1"
+    image = compiler.compile(add)
+    batch = compiler.link([add, square])
+```
+
+Both calls return cubin `bytes` that stay valid after the compiler closes.
+Reuse the compiler to avoid reading the pack for every call. A failed compilation
+raises `spark.SparkError` and leaves the compiler usable. Only open trusted packs.
+
+Try [calibrate.py](calibrate.py) to specialize a kernel for each sensor's gain and
+offset. Each kernel computes `clamp(gain × sample + offset, 0, 1)` with a fused
+multiply-add and takes an input pointer, an output pointer and a count.
+
+```sh
+python3 calibrate.py sm80.pack sensors.cubin --sensor 0.98 0.02 --sensor 1.05 -0.01 --check
+```
+
+The example writes one module with `kernel_0000` and `kernel_0001` in sensor
+order. It times the Python `link` call, including conversion to bytes. The optional `--check`
+decodes the linked instructions, checks their timing and compares each symbolic
+output to its source expression. It works without a GPU.
+
+On a CUDA machine with CuPy and NumPy installed, use `--run` to include the
+offline checks and launch on the active device. Choose the matching pack.
+
+```sh
+python3 calibrate.py sm89.pack sensors.cubin --sensor 0.98 0.02 --sensor 1.05 -0.01 --run
+```
+
+The first launch compares all 65,537 output samples bit for bit with a CPU
+reference using FP32 `fmaf`. The final block has one valid thread. The reported GPU
+time is the median of 21 CUDA event measurements for that sensor, excluding
+module loading, data transfers and verification. These short launches can
+include host submission delays.
+
+### C API
+
+Include [spark.h](spark.h) and link with `-L. -lspark`. Make the shared library
+available to the dynamic loader at runtime. [test_api.c](test_api.c) is a complete
+C99 example.
+
+```c
+spark_pack *pack = spark_open("sm80.pack");
+if (!pack) {
+    fprintf(stderr, "%s\n", spark_error());
+    return 1;
+}
+spark_image *image = spark_compile(pack, "arrays load 0 mul 0 0 store 0 1");
+spark_close(pack);
+if (!image) {
+    fprintf(stderr, "%s\n", spark_error());
+    return 1;
+}
+// With an active CUDA context, pass spark_data(image) to cuModuleLoadData.
+// To save the cubin, write spark_size(image) bytes from spark_data(image).
+spark_free(image);
+```
+
+`spark_compile` follows the CLI's single-program naming rules. `spark_link` takes
+an array of IR strings and a count, and always numbers kernels starting at
+`kernel_0000`. Read `spark_error()` on the calling thread before the next open,
+compile or link call.
+
 ## ✍️ Writing a program
 
 Here is `out = a + b`, for arrays of any length:
@@ -177,7 +251,7 @@ The hardest part is timing. NVIDIA GPUs rely on the compiler to say how long eac
 ## ✅ Testing
 
 ```sh
-make -j4 test   # no GPU or NVIDIA tools needed, just Python 3
+make -j4 test   # C99, C++17 and Python 3, no GPU or NVIDIA tools needed
 ```
 
 | Check | What it covers |
@@ -201,7 +275,9 @@ The first three run offline. The GPU check is separate: see [how to run it](docs
 
 | File | Purpose |
 |---|---|
-| `spark.cpp` | The whole compiler |
+| `spark.cpp` | Compiler, CLI and C API implementation |
+| `spark.h`, `spark.py` | C interface and Python bindings |
+| `calibrate.py` | Sensor calibration example |
 | `bootstrap.py` | Makes the packs, using `ptxas` |
 | `sass.py` | Independent checker for the generated machine code |
 | `test.py`, `verify.py`, `linkcheck.cpp` | Offline tests |

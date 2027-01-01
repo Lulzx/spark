@@ -5,3 +5,6 @@
 /linkcheck
 __pycache__/
 .DS_Store
+/libspark.so
+/libspark.dylib
+/test_api_c
