@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Curve Lab · Spark</title>
+  <link rel="icon" href="data:," />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #101213;
+      --panel: #181b1c;
+      --border: #323638;
+      --ink: #f2f4ef;
+      --dim: #adb4b3;
+      --hot: #d4fa63;
+      --signal: #ffa68d;
+      --mono: "SFMono-Regular", Consolas, monospace;
+    }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        15px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        "Segoe UI",
+        sans-serif;
+      margin: 0;
+    }
+    main,
+    header {
+      width: min(1290px, 93%);
+      margin: auto;
+    }
+    header,
+    .row,
+    nav,
+    button,
+    .chip,
+    .brand {
+      display: flex;
+      align-items: center;
+    }
+    header,
+    .row {
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header {
+      height: 72px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      gap: 12px;
+      font-size: 19px;
+      letter-spacing: -0.5px;
+    }
+    .brand b {
+      font-weight: 650;
+    }
+    .brand i {
+      font-style: normal;
+      color: #5e6464;
+    }
+    .brand span {
+      color: var(--dim);
+      font-size: 16px;
+    }
+    small,
+    .small,
+    label,
+    .mono,
+    pre,
+    .chip {
+      font: 12px/1.5 var(--mono);
+    }
+    small,
+    label,
+    .small {
+      color: var(--dim);
+    }
+    label {
+      letter-spacing: 1.4px;
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+    .chip {
+      color: var(--dim);
+      gap: 9px;
+    }
+    .chip:before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      background: var(--hot);
+      border-radius: 50%;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: clamp(36px, 4vw, 60px);
+      font-weight: 550;
+      letter-spacing: -0.055em;
+      line-height: 1.16;
+    }
+    h1 span {
+      color: var(--hot);
+    }
+    p {
+      color: var(--dim);
+      margin-top: 9px;
+    }
+    h2 {
+      font-size: 18px;
+      font-weight: 560;
+      letter-spacing: -0.4px;
+    }
+    .hero {
+      margin: 35px 0 26px;
+      align-items: end;
+      flex-wrap: wrap;
+    }
+    nav {
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    button,
+    a {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button,
+    a.action {
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 13px;
+      font-size: 13px;
+      gap: 7px;
+      color: #d6dbda;
+      text-decoration: none;
+    }
+    button:hover,
+    a.action:hover {
+      background: #2b2f2f;
+    }
+    button.active {
+      color: var(--hot);
+      border-color: #65793e;
+      background: #2b3420;
+    }
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--hot);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 315px;
+      gap: 16px;
+    }
+    article,
+    aside,
+    details {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    article {
+      display: flex;
+      flex-direction: column;
+    }
+    .top {
+      padding: 15px 20px;
+      flex-wrap: wrap;
+    }
+    .legend {
+      display: flex;
+      gap: 19px;
+      font-size: 13px;
+    }
+    .legend span {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .legend span:before {
+      content: "";
+      width: 18px;
+      height: 3px;
+      border-radius: 3px;
+      background: var(--hot);
+    }
+    .legend span:first-child:before {
+      height: 0;
+      border-top: 3px dotted var(--signal);
+      background: none;
+    }
+    #plot {
+      display: block;
+      position: relative;
+      flex: 1;
+      min-height: 345px;
+      background: #131718;
+      border-block: 1px solid var(--border);
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      inset: 0;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .eqn {
+      padding: 17px 21px;
+      min-height: 99px;
+    }
+    #equation {
+      margin-top: 6px;
+      line-height: 1.45;
+      font:
+        20px/1.45 Georgia,
+        serif;
+      color: var(--hot);
+      overflow-wrap: anywhere;
+    }
+    aside {
+      padding: 21px 18px;
+      display: flex;
+      flex-direction: column;
+    }
+    .columns {
+      margin: 21px 5px 7px;
+    }
+    .model {
+      border: none;
+      width: 100%;
+      position: relative;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 11px 8px;
+      flex: 1;
+      min-height: 38px;
+    }
+    .model.selected {
+      background: #2b3322;
+      color: var(--hot);
+    }
+    .model span:first-child {
+      width: 70px;
+      text-align: left;
+    }
+    .model small {
+      color: inherit;
+    }
+    .bar {
+      flex: 1;
+      height: 5px;
+      background: #343839;
+      border-radius: 9px;
+      overflow: hidden;
+    }
+    .bar i {
+      display: block;
+      height: 100%;
+      background: #818d89;
+      border-radius: 9px;
+    }
+    .selected i {
+      background: var(--hot);
+    }
+    #models {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      gap: 3px;
+    }
+    aside p {
+      font-size: 12px;
+      border-top: 1px solid var(--border);
+      padding-top: 13px;
+      margin-top: 15px;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1px;
+      background: var(--border);
+      margin: 16px 0;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .metrics div {
+      background: var(--panel);
+      padding: 16px 21px;
+    }
+    .metrics b {
+      display: block;
+      font-weight: 480;
+      letter-spacing: -1px;
+      font-size: 26px;
+      font-variant-numeric: tabular-nums;
+    }
+    details {
+      margin-bottom: 36px;
+    }
+    summary {
+      cursor: pointer;
+      padding: 17px 21px;
+      font-weight: 550;
+    }
+    summary::marker {
+      color: var(--hot);
+    }
+    .inspect {
+      padding: 0 21px 20px;
+    }
+    .inspect .row {
+      flex-wrap: wrap;
+    }
+    pre {
+      padding: 18px;
+      max-height: 320px;
+      overflow: auto;
+      background: var(--bg);
+      border-radius: 9px;
+      color: #d0dfc5;
+    }
+    #notice {
+      color: var(--signal);
+      font-size: 14px;
+    }
+    #notice:not(:empty) {
+      padding: 10px 0;
+    }
+    a.action {
+      background: var(--hot);
+      color: #192011;
+      font-weight: 600;
+    }
+    a.action:hover {
+      background: #e7ff99;
+    }
+    @media (max-width: 900px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+      .hero {
+        margin-top: 24px;
+      }
+      .metrics {
+        grid-template-columns: 1fr 1fr;
+      }
+      .model {
+        padding: 9px;
+      }
+      .brand {
+        gap: 6px;
+      }
+      #plot {
+        min-height: 310px;
+      }
+    }
+    @media (max-width: 540px) {
+      body {
+        font-size: 14px;
+      }
+      .chip {
+        font-size: 10px;
+      }
+      .brand span,
+      .brand i {
+        display: none;
+      }
+      header {
+        height: 55px;
+      }
+      .metrics div,
+      .top {
+        padding: 12px;
+      }
+      .metrics b {
+        font-size: 21px;
+      }
+      button {
+        padding: 7px 10px;
+      }
+      #plot {
+        min-height: 255px;
+      }
+      .legend {
+        gap: 10px;
+      }
+      #equation {
+        font-size: 17px;
+      }
+      .hero {
+        margin-bottom: 18px;
+      }
+      main,
+      header {
+        width: 94%;
+      }
+    }
+  </style>
+  <header>
+    <div class="brand">
+      <svg width="29" height="29" viewBox="0 0 32 32" fill="none" stroke="#d4fa63" stroke-width="3">
+        <path d="M16 0v32M0 16h32M5 5l22 22M5 27L27 5" /></svg
+      ><b>Spark</b><i>/</i><span>Curve Lab</span>
+    </div>
+    <div class="chip" id="mode">Connecting</div>
+  </header>
+  <main>
+    <section class="row hero">
+      <div>
+        <h1>Draw a curve<span>.</span></h1>
+        <p>Drag across the plot. Spark evaluates eight polynomial fits in one kernel.</p>
+      </div>
+      <nav id="presets"></nav>
+    </section>
+    <div id="notice" role="alert"></div>
+    <div class="grid">
+      <article>
+        <div class="row top">
+          <div class="legend"><span>Samples</span><span>Selected fit</span></div>
+          <nav>
+            <button id="all" aria-pressed="false">Show all fits</button><button id="clear">Clear</button
+            ><button id="undo" title="Undo last edit">↶ Undo</button>
+          </nav>
+        </div>
+        <div id="plot">
+          <canvas
+            aria-label="Draw a target curve by dragging across the plot, or choose a preset above."
+          ></canvas>
+        </div>
+        <div class="eqn">
+          <div class="row"><label id="heading">Fitted equation</label><small id="error"></small></div>
+          <div id="equation"></div>
+        </div>
+      </article>
+      <aside>
+        <div class="row">
+          <h2>Candidate fits</h2>
+          <button id="best">Auto pick</button>
+        </div>
+        <div class="row columns"><label>Degree</label><label>RMSE ↓</label></div>
+        <div id="models"></div>
+        <p>
+          Lower error is better. Auto pick chooses the lowest degree within 0.01 of the minimum error.
+        </p>
+      </aside>
+    </div>
+    <div class="metrics">
+      <div><label id="timing">Compile time</label><b id="time">—</b></div>
+      <div><label>Kernel outputs</label><b id="outputs">—</b></div>
+      <div><label id="third">Instructions</label><b id="count">—</b></div>
+      <div><label id="fourth">Binary size</label><b id="size">—</b></div>
+    </div>
+    <details>
+      <summary>Inspect generated kernel</summary>
+      <div class="inspect">
+        <div class="row">
+          <nav>
+            <button id="metal" style="display: none">Metal shader</button
+            ><button id="ir" class="active">Spark IR</button><button id="asm">Decoded SASS</button>
+          </nav>
+          <a class="action" id="download">Download cubin ↓</a>
+        </div>
+        <pre id="code"></pre>
+        <small id="method"></small>
+      </div>
+    </details>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      canvas = document.querySelector("canvas"),
+      ctx = canvas.getContext("2d");
+    const N = 256,
+      xs = Array.from({ length: N + 1 }, (_, i) => i / 128 - 1);
+    const presets = {
+      Wave: (x) => 0.64 * Math.sin(4.85 * x - 0.34) + 0.1 * Math.cos(10 * x),
+      Peak: (x) => 1.4 * Math.exp(-8 * x * x) - 0.59,
+      Cubic: (x) => 2.55 * x * x * x - 1.94 * x,
+      Steps: (x) => 0.45 * Math.round(x * 1.4),
+      Noise: (x) => 0.5 * Math.sin(3.7 * x) + 0.14 * Math.sin(43 * x) + 0.09 * Math.cos(88 * x),
+    };
+    let data,
+      ys = [],
+      historyStack = [],
+      selected = null,
+      fan = false,
+      assembly = null,
+      drag = null,
+      version = 0,
+      busy = false,
+      preset;
+    function draw() {
+      const w = canvas.clientWidth,
+        h = canvas.clientHeight,
+        d = devicePixelRatio || 1;
+      canvas.width = Math.round(w * d);
+      canvas.height = Math.round(h * d);
+      ctx.scale(d, d);
+      const X = (i) => 32 + ((w - 49) * i) / N,
+        Y = (v) => 14 + ((1 - v) * (h - 35)) / 2;
+      ctx.font = "10px monospace";
+      ctx.fillStyle = "#86908e";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 16; i++) {
+        const x = X(i * 16),
+          y = Y(1 - i / 8);
+        ctx.strokeStyle = i === 8 ? "#4a5453" : i % 4 ? "#202627" : "#2d3536";
+        ctx.beginPath();
+        ctx.moveTo(x, 14);
+        ctx.lineTo(x, h - 21);
+        ctx.moveTo(32, y);
+        ctx.lineTo(w - 17, y);
+        ctx.stroke();
+        if (i % 4 === 0) {
+          ctx.fillText(String(1 - i / 8), 3, y + 4);
+          ctx.fillText(String(i / 8 - 1), x - 5, h - 5);
+        }
+      }
+      ctx.beginPath();
+      ctx.rect(31, 12, w - 46, h - 30);
+      ctx.clip();
+      const line = (arr, color, width) => {
+        ctx.beginPath();
+        arr.forEach((v, i) => ctx.lineTo(X(i), Y(v)));
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+      };
+      if (data) {
+        if (fan) data.curves.forEach((c) => line(c, "#9aacf668", 1.3));
+        const current = data.curves[selected ?? data.best];
+        const fill = ctx.createLinearGradient(0, 0, 0, h);
+        fill.addColorStop(0, "#cdfa6328");
+        fill.addColorStop(1, "#cdfa6300");
+        ctx.shadowColor = "#c5f96777";
+        ctx.shadowBlur = 11;
+        line(current, "#d4fa63", 3);
+        ctx.shadowBlur = 0;
+        ctx.lineTo(X(N), h - 21);
+        ctx.lineTo(X(0), h - 21);
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      line(ys, "#ffa68d66", 1);
+      ctx.fillStyle = "#ffa68d";
+      for (let i = 0; i <= N; i += 4) {
+        ctx.beginPath();
+        ctx.arc(X(i), Y(ys[i]), 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    function showCode() {
+      if (!data) return;
+      $("metal").classList.toggle("active", assembly === "metal");
+      $("ir").classList.toggle("active", !assembly);
+      $("asm").classList.toggle("active", assembly === true);
+      $("code").textContent =
+        assembly === "metal"
+          ? data.shader
+          : assembly
+            ? data.instructions
+                .map((s, i) => (i * 16).toString(16).padStart(4, "0") + "   " + s)
+                .join("\n")
+            : data.ir;
+    }
+    function display() {
+      if (!data) return;
+      const j = selected ?? data.best,
+        c = data.coefficients[j];
+      $("best").classList.toggle("active", selected === null);
+      $("heading").textContent =
+        "Degree " + (j + 1) + (selected === null ? "   /   Auto pick" : "   /   Manual");
+      $("error").textContent = "RMSE " + data.errors[j].toFixed(5);
+      const terms = [];
+      for (let k = c.length - 1; k >= 0; k--) {
+        const a = Math.abs(c[k]);
+        if (a < 0.00005) continue;
+        const sign = c[k] < 0 ? " − " : terms.length ? " + " : "";
+        terms.push(
+          sign +
+            (k && Number(a.toPrecision(4)) === 1 ? "" : Number(a.toPrecision(4))) +
+            (k ? "x" : "") +
+            (k > 1 ? "⁰¹²³⁴⁵⁶⁷⁸"[k] : ""),
+        );
+      }
+      $("equation").textContent = "y ≈ " + (terms.join("") || "0");
+      const max = Math.max(0.00001, ...data.errors);
+      [...$("models").children].forEach((b, i) => {
+        b.classList.toggle("selected", i === j);
+        b.setAttribute("aria-pressed", i === j);
+        b.querySelector("small").textContent = data.errors[i].toFixed(5);
+        b.querySelector("i").style.width = (100 * data.errors[i]) / max + "%";
+      });
+      draw();
+    }
+    async function update() {
+      if (busy) return;
+      busy = true;
+      const request = version;
+      try {
+        const response = await fetch("/fit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(ys),
+        });
+        if (!response.ok) throw Error();
+        const result = await response.json();
+        if (request !== version && !drag) return;
+        data = result;
+        $("notice").textContent = "";
+        $("mode").textContent =
+          "SM" + data.sm + " / " + (data.gpu ? "CUDA · GPU verified" : "CPU verification");
+        $("time").textContent = data.compile_us.toFixed(1) + " µs";
+        $("outputs").textContent = data.curves.length + " × " + ys.length;
+        $("count").textContent = data.instructions.length;
+        $("size").textContent = (atob(data.binary).length / 1024).toFixed(2) + " KiB";
+        $("download").href = "data:application/octet-stream;base64," + data.binary;
+        $("download").download = "spark-curve-sm" + data.sm + ".cubin";
+        $("method").textContent =
+          "NumPy fits the coefficients. Spark lowers and compiles all eight expressions in the time shown. " +
+          (data.gpu
+            ? "CuPy launches the kernel."
+            : "The CPU evaluates decoded SASS without launching a GPU.") +
+          " All 2,056 predictions match NumPy bit for bit. Instruction count runs through EXIT. The kernel takes x, eight output pointers and a uint32 count.";
+        if (data.metal) {
+          if (assembly === null) assembly = "metal";
+          $("metal").style.display = "flex";
+          $("mode").textContent = data.metal + " / Metal";
+          $("timing").textContent = "Metal GPU time";
+          $("time").textContent = data.gpu_us.toFixed(2) + " µs";
+          $("third").textContent = "NVIDIA compile";
+          $("count").textContent = data.compile_us.toFixed(1) + " µs";
+          $("fourth").textContent = "SM" + data.sm + " cubin";
+          $("method").textContent =
+            "The Metal shader runs on " +
+            data.metal +
+            " with 44 fitted coefficients. GPU time measures the command buffer. All 2,056 predictions match NumPy bit for bit. Spark also cross-compiles the same formulas with embedded coefficients for NVIDIA. The downloadable cubin uses x, eight output pointers and a uint32 count.";
+        }
+        display();
+        showCode();
+      } catch (e) {
+        $("notice").textContent = "Fit failed. Check the local server and edit the curve to retry.";
+      } finally {
+        busy = false;
+        if (request !== version) update();
+      }
+    }
+    function change() {
+      version++;
+      draw();
+      update();
+      [...$("presets").children].forEach((b) => b.classList.toggle("active", b.textContent === preset));
+      $("undo").disabled = !historyStack.length;
+    }
+    function save() {
+      historyStack.push([ys.slice(), preset]);
+      if (historyStack.length > 32) historyStack.shift();
+    }
+    function choose(name) {
+      if (ys.length) save();
+      preset = name;
+      ys = xs.map(presets[name]);
+      selected = null;
+      change();
+    }
+    for (const name of Object.keys(presets)) {
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.onclick = () => choose(name);
+      $("presets").append(b);
+    }
+    for (let i = 0; i < 8; i++) {
+      const b = document.createElement("button");
+      b.className = "model";
+      b.innerHTML = "<span>Degree " + (i + 1) + '</span><span class="bar"><i></i></span><small></small>';
+      b.onclick = () => {
+        selected = i;
+        display();
+      };
+      $("models").append(b);
+    }
+    $("all").onclick = () => {
+      fan = !fan;
+      $("all").classList.toggle("active", fan);
+      $("all").textContent = fan ? "Hide other fits" : "Show all fits";
+      $("all").setAttribute("aria-pressed", fan);
+      draw();
+    };
+    $("best").onclick = () => {
+      selected = null;
+      display();
+    };
+    $("clear").onclick = () => {
+      save();
+      preset = null;
+      selected = null;
+      ys = xs.map(() => 0);
+      change();
+    };
+    $("undo").onclick = () => {
+      if (historyStack.length) {
+        [ys, preset] = historyStack.pop();
+        change();
+      }
+    };
+    $("metal").onclick = () => {
+      assembly = "metal";
+      showCode();
+    };
+    $("ir").onclick = () => {
+      assembly = false;
+      showCode();
+    };
+    $("asm").onclick = () => {
+      assembly = true;
+      showCode();
+    };
+    function paint(e) {
+      const r = canvas.getBoundingClientRect(),
+        i = Math.min(N, Math.max(0, Math.round(((e.clientX - r.left - 32) * N) / (r.width - 49))));
+      const v = Math.max(-1, Math.min(1, 1 - (2 * (e.clientY - r.top - 14)) / (r.height - 35)));
+      if (drag && drag.i !== i) {
+        const step = Math.sign(i - drag.i);
+        for (let k = drag.i; k !== i; k += step)
+          ys[k] = drag.v + ((v - drag.v) * (k - drag.i)) / (i - drag.i);
+      }
+      ys[i] = v;
+      drag = { i, v };
+      preset = null;
+      change();
+    }
+    canvas.onpointerdown = (e) => {
+      if (e.isPrimary) {
+        save();
+        canvas.setPointerCapture(e.pointerId);
+        paint(e);
+      }
+    };
+    canvas.onpointermove = (e) => {
+      if (drag && e.isPrimary) paint(e);
+    };
+    canvas.onlostpointercapture = () => {
+      drag = null;
+    };
+    new ResizeObserver(draw).observe(canvas);
+    choose("Wave");
+  </script>
+</html>

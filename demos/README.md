@@ -1,6 +1,9 @@
 # Spark integration demos
 
-Run from the repository root with Python 3, Make and a C++17 compiler.
+For a live drawing surface on macOS, run `make curve` to open
+[Curve Lab](curve/README.md) on the local Metal GPU.
+
+Run the following examples from the repository root with Python 3, Make and a C++17 compiler.
 
 ```sh
 python3 -m pip install -r demos/requirements.txt
@@ -65,3 +68,18 @@ Compilation, module loading, transfers and host work such as SQL queries,
 matrix multiplication and ranking are excluded from the speedup. These
 numbers apply only to the listed expressions. A one-off
 call can cost more than eager evaluation once setup is included.
+
+## Scoring a full polynomial search
+
+`python3 -m benchmarks.search` measures eight candidate predictions, mean
+squared errors, selection of the best candidate and retrieval of its index.
+Each method uses resident GPU inputs. Timings exclude setup and compilation.
+The benchmark checks every prediction against NumPy and rotates execution
+order for 33 warm searches per method and input size.
+
+In a [separate RTX 4090 run](../results/demos/search-rtx4090.csv) with driver
+620.73.04 and CuPy 13.6.0, one multi-output Spark launch reduced median
+search time from 577 to 428 µs at 4,097 samples. Vectorized CuPy was faster
+at 279 µs. CuPy broadcasts the coefficients to produce a matrix directly.
+Both Spark paths stack eight arrays before scoring. All three methods
+selected the same polynomial at each tested size.

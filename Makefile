@@ -51,5 +51,14 @@ bench: spark nvbench
 
 .PHONY: demos
 demos: lib
-	python3 -m unittest demos.test_runtime
+	python3 -m unittest demos.test_runtime demos.curve.test_curve
 	python3 -m demos
+
+.PHONY: curve
+ifeq ($(shell uname -s),Darwin)
+build/curve.dylib: demos/curve/metal.mm | build
+	$(CXX) -std=c++17 -O2 -fobjc-arc -dynamiclib -framework Metal -framework Foundation $< -o $@
+curve: build/curve.dylib
+endif
+curve: lib
+	python3 -m demos.curve --open

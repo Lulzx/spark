@@ -16,6 +16,15 @@ class CudaTests(unittest.TestCase):
         self.pack = f"packs/sm{self.sm}.pack"
         self.x, self.y = spark.input("x"), spark.input("y")
 
+    def test_curve_lab(self):
+        from demos.curve import fit
+        from demos.curve.test_curve import cases
+        with spark.Compiler(self.pack) as compiler:
+            for y in cases():
+                response, _ = fit(compiler, y, cp)
+                self.assertTrue(response["gpu"])
+                self.assertEqual(len(response["curves"]), 8)
+
     def test_clip_and_cache(self):
         kernel = spark.compile((self.x**2 + self.y**2).clip(0, 100), pack=self.pack)
         with cp.cuda.Stream(non_blocking=True) as stream:

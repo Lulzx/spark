@@ -9,6 +9,21 @@ patches registers, addresses and instruction waits. With the included packs,
 compilation requires only Make and a C++17 compiler. You can build kernels
 without a GPU or the CUDA toolkit.
 
+## Try Curve Lab
+
+Draw a curve and compare eight polynomial fits in your browser. On Apple
+silicon the demo runs a Metal shader on your Mac. The offline mode evaluates
+the generated NVIDIA instructions on the CPU. Neither requires a CUDA toolkit.
+
+```sh
+python3 -m pip install numpy
+make curve
+```
+
+[![Curve Lab showing a hand-editable waveform, eight fits and live GPU timing](demos/curve/preview.png)](demos/curve/README.md)
+
+[How Curve Lab works](demos/curve/README.md) · [Other demos](demos/README.md)
+
 ## Use cases
 
 Spark is most useful when an application learns the formula at runtime.
